@@ -1,0 +1,35 @@
+# Dependências
+node_modules/
+.pnpm-store/
+
+# Builds
+dist/
+build/
+*.tsbuildinfo
+
+# Rust / Tauri (Fase 3)
+target/
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+
+# Certificados locais (mkcert, etc.)
+*.pem
+*.key
+*.crt
+certs/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editor / SO
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+.DS_Store
+Thumbs.db
