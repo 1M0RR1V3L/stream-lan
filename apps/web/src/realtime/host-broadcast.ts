@@ -78,6 +78,9 @@ export class HostBroadcast {
   readonly #signaling: SignalingClient;
   #video: MediaStreamTrack | undefined;
   #audio: MediaStreamTrack | undefined;
+  // Bumped on every new capture and every stop, so a mic prompt answered later only
+  // lands in the share it was asked for.
+  #generation = 0;
 
   constructor(signaling: SignalingClient) {
     this.#signaling = signaling;
@@ -133,6 +136,7 @@ export class HostBroadcast {
   }
 
   stop() {
+    this.#generation += 1;
     const wasSharing = this.#video !== undefined;
 
     this.#release();
@@ -158,12 +162,13 @@ export class HostBroadcast {
 
   async #addAudioInput(deviceId: string | undefined) {
     const roomId = this.#signaling.getSnapshot().room?.id;
+    const generation = this.#generation;
 
     try {
       const track = await captureAudioInput(deviceId);
 
-      // Audio only rides along a shared screen; a pick after "Stop sharing" is dropped.
-      if (!this.#hosting(roomId) || this.#video === undefined) {
+      // Audio only rides along the share it was asked for.
+      if (!this.#hosting(roomId) || generation !== this.#generation) {
         stopAll([track]);
 
         return;
@@ -197,6 +202,7 @@ export class HostBroadcast {
   }
 
   #useCapture(stream: MediaStream) {
+    this.#generation += 1;
     const [video] = stream.getVideoTracks();
     const [audio] = stream.getAudioTracks();
     const keepInput = audio === undefined && this.#state.audio === "input";
