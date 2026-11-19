@@ -15,8 +15,6 @@ Compartilhamento de tela e áudio do sistema P2P, com baixa latência, entre ami
 | Documento | Conteúdo |
 | :--- | :--- |
 | [Decisões do Projeto](DECISIONS.md) | **Fonte de verdade.** Stack, arquitetura, salas, capacidade, infra, convenções e riscos do spike |
-| [Arquitetura e Planejamento](docs/arquitetura-e-planejamento.md) | Visão geral, stack, métricas esperadas, riscos e roadmap original |
-| [Análise Técnica e Ideias](docs/analise-tecnica-e-ideias.md) | Revisão da arquitetura, riscos adicionais, ajustes de latência, ideias e roadmap revisado |
 
 ## Estrutura planejada
 
@@ -27,7 +25,6 @@ stream-lan/
 ├── apps/
 │   ├── server/        # Fastify (WebSocket de sinalização + STUN)
 │   └── web/           # React + Vite + TanStack Router (captura de tela, player, controles de sala)
-├── docs/              # Arquitetura, análises e decisões
 ├── Caddyfile          # Edge (SPA + proxy de /ws)
 ├── docker-compose.yml
 ├── Dockerfile
@@ -41,4 +38,4 @@ stream-lan/
 - [ ] **Fase 2:** Docker, HTTPS real, lobby de salas, avaliar SFU
 - [ ] **Fase 3:** host nativo (Rust), se as medições justificarem
 
-Detalhes em [docs/analise-tecnica-e-ideias.md](docs/analise-tecnica-e-ideias.md#7-roadmap-revisado-sugestão).
+Detalhes em [DECISIONS.md](DECISIONS.md#2-roadmap).
