@@ -3,7 +3,7 @@
 Registro consolidado das decisões técnicas e de produto. Este arquivo **substitui** os documentos de `docs/` (planejamento original e análise técnica). Onde os dois divergiam, prevaleceu a análise. Ele foi escrito para se sustentar sozinho, inclusive depois que `docs/` for removida.
 
 **Atualizado em:** 2026-11-19
-**Status:** pré-MVP, sem código ainda
+**Status:** MVP em construção (`feat/mvp-scaffold`)
 
 ---
 
@@ -18,9 +18,24 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 | Fase | Conteúdo |
 | :--- | :--- |
 | **0. Spike** (1–2 dias) | WebSocket mínimo + uma página de host e uma de viewer. Valida os riscos da seção 11 antes de investir no resto. O código pode virar a base do `apps/server`. |
-| **1. MVP web** | Monorepo, sinalização completa, salas, lobby, telas de host e viewer, ajustes de latência, overlay de stats, reconexão. Servidor roda na máquina do host. |
-| **2. Servidor dedicado** | Docker + HTTPS real (DNS-01 no Caddy), lobby persistente, controles de bitrate/FPS. SFU se o mesh não aguentar 6+ viewers. |
+| **1. MVP web** | Tudo da lista abaixo funcionando de ponta a ponta, sem tela ou botão pela metade. Servidor e Caddy rodam na máquina do host. |
+| **2. Servidor dedicado** | Docker + HTTPS real (DNS-01 no Caddy), para qualquer máquina poder transmitir. Lobby central, presets de qualidade e controles de bitrate/FPS. SFU se o mesh não aguentar 6+ viewers. |
 | **3. Host nativo** | **Só se as medições da Fase 1 mostrarem que o navegador não basta.** Desenho: host em Rust (Windows Graphics Capture + encode por GPU + WebRTC em Rust, via `str0m` ou `webrtc-rs`), viewers continuam no navegador. |
+
+
+### Escopo do MVP (Fase 1)
+
+Critério: um grupo de amigos consegue fazer uma sessão inteira (criar, entrar, assistir com áudio, trocar o que está sendo mostrado, cair e voltar) sem sair do app e sem esbarrar em algo não implementado.
+
+| Área | Funcionalidade |
+| :--- | :--- |
+| Perfil | Apelido + cor no primeiro acesso, editável depois |
+| Sala | Criar (Private por padrão, Public opt-in, senha opcional); copiar link e código; entrar por link, por código ou pelo lobby (só salas Public); botão "Leave room"; estados "wrong password", "room full", "waiting for host", "host stopped sharing", "host reconnecting" e "room closed" |
+| Host | Escolher tela, janela ou aba a 60 FPS, com mensagem clara se o seletor for cancelado ou a permissão negada; modo "Game"/"Text" (`contentHint`); trocar a fonte sem derrubar os viewers (`replaceTrack`); parar e encerrar a sala; ver quem está assistindo; remover um viewer |
+| Áudio do host | Avisos da seção 7; quando a captura vier sem áudio, botão "Add audio source" (`getUserMedia` com o dispositivo escolhido); no Linux, passo a passo do microfone virtual |
+| Viewer | Player com "Click to unmute" (autoplay começa mudo), volume, tela cheia e Picture-in-Picture; overlay de stats (seção 8) com atalho para abrir e fechar |
+| Conexão | Reconexão automática do WebSocket, `restartIce()` e janela de 60 s para o host voltar. Depois de recarregar a página, o host reassume a sala sozinho (`resume-host` com o `hostToken` do `sessionStorage`). Fechar a aba perde o token, e a sala fecha após os 60 s |
+| Infra | Sinalização e Caddy na máquina do host, sem STUN (seção 9); limite de viewers configurável |
 
 > **Descartado:** "Tauri com tudo dentro" (o plano original da Fase 3). No Linux o Tauri usa WebKitGTK, que não tem WebRTC utilizável, e frames codificados em Rust não entram no `RTCPeerConnection` do webview. Trocar "só a captura" acabaria virando reescrever todo o pipeline de mídia. Tauri pode servir apenas como UI de controle do host nativo.
 
@@ -31,16 +46,19 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 | Item | Decisão |
 | :--- | :--- |
 | Linguagem | TypeScript em tudo |
-| Versões de ferramentas | **mise** (`mise.toml`), local, sem nada instalado globalmente: Node **26.13.1 LTS**, pnpm **12.21.0**, Caddy **2.11.9** e demais CLIs. Repetidas em `packageManager` e `engines` no `package.json` raiz, e precisam ser atualizadas nos dois lugares juntos |
-| Monorepo | pnpm workspaces: `packages/shared`, `apps/server`, `apps/web` |
-| Servidor | Fastify + `@fastify/websocket` (só sinalização) + STUN embutido. Escuta só em `127.0.0.1:3001`, atrás do Caddy |
+| Versões de ferramentas | **mise** (`mise.toml`), local, sem nada instalado globalmente: Node **24.22.3 LTS**, pnpm **12.21.0** e Caddy **2.11.9**. Repetidas em `packageManager` e `engines` no `package.json` raiz, e precisam ser atualizadas nos dois lugares juntos. Vite+ **1.5.0** fica só no `package.json` (`vite-plus` no catálogo) e roda com `pnpm exec vp`, para existir uma única cópia do Vitest |
+| Monorepo | pnpm workspaces: `packages/shared`, `packages/ui` (shadcn sobre Base UI, do template), `apps/server`, `apps/web`. Base: template `meiazero/saas-ts-boilerplate`, sem Workers, D1 e Better Auth |
+| Servidor | Fastify + `@fastify/websocket` (só sinalização). Escuta só em `127.0.0.1:3001`, atrás do Caddy |
+| Arquitetura do servidor | Hexagonal, por domínio: `sessions`, `rooms` e `signaling`, cada um com `domain/`, `application/`, `ports.ts` e `adapters/`. O WebSocket é o adapter `transport/ws`, e `app.ts` é o único lugar que conhece todos os adapters |
+| Build do servidor | Dev roda `src/` com `tsx watch` (hot reload). `vp pack` (tsdown) gera um ESM único em `dist/`, com `@stream-lan/shared` embutido |
 | Edge | **Caddy** (`Caddyfile` na raiz): serve o build da SPA (`try_files` para `index.html`), proxy de `/ws` para o Fastify, compressão zstd/gzip, `/assets/*` com cache imutável e `index.html` com `no-cache` |
 | Frontend | React + Vite + Tailwind CSS |
 | Rotas | **TanStack Router** (`@tanstack/react-router` + `@tanstack/router-plugin` no Vite, rotas por arquivo). Build como SPA |
 | Contratos | **Valibot**, mensagens como union discriminada por `type` (`v.variant`), em `packages/shared` |
 | Lint / formatação | **Vite+** (`vite-plus`): `vp lint` e `vp fmt`, como no t3code |
-| Testes | Vitest via `vp test` (`shared` e `server`). A parte de WebRTC é testada manualmente |
-| Scripts | No `package.json` (`pnpm -r --parallel dev` etc.). O mise cuida só das versões, sem `[tasks]` |
+| Testes | Vitest via `vp test` (`shared`, `server` e as partes puras de `web`). A negociação WebRTC é testada manualmente e por um E2E em Chrome headless com captura falsa |
+| Scripts | No `package.json`, via `vp run` (`dev`, `build`, `check`, `test`). O mise cuida só das versões, sem `[tasks]` |
+| Hooks | `.vite-hooks/pre-commit` roda `pnpm exec vp staged`; `pre-push` roda `pnpm exec vp check` e `pnpm exec vp test run` |
 | Dev | Vite faz proxy de `/ws` para o Fastify |
 
 ---
@@ -55,9 +73,9 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 
 ### Mensagens iniciais (proposta, a refinar no spike)
 
-**Cliente → servidor:** `hello` (clientId, perfil) · `list-rooms` · `create-room` · `join-room` (código, senha?) · `leave-room` · `resume-host` (hostToken) · `signal` (offer / answer / ice para um peer)
+**Cliente → servidor:** `hello` (clientId, perfil) · `list-rooms` · `create-room` · `join-room` (inviteCode, senha?) · `leave-room` · `resume-host` (roomId, hostToken) · `stream-state` (sharing / stopped) · `kick-peer` (peerId) · `signal` (offer / answer / ice para um peerId)
 
-**Servidor → cliente:** `welcome` · `room-list` · `room-created` (código, hostToken) · `room-joined` (estado da sala) · `peer-joined` · `peer-left` · `host-reconnecting` · `room-closed` · `signal` · `error` (código + mensagem)
+**Servidor → cliente:** `welcome` · `room-list` · `room-created` (roomId, inviteCode, hostToken) · `room-joined` (estado da sala) · `peer-joined` · `peer-left` · `host-reconnecting` · `host-returned` · `room-closed` · `stream-state` · `kicked` · `signal` · `error` (código + mensagem)
 
 ---
 
@@ -72,12 +90,13 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 
 Na UI aparece como **Private / Public** + **Password (optional)**. **Private first:** no MVP toda sala nasce Private, e Public é opt-in.
 
-- **IDs:** gerados com **nanoid**, com prefixo por domínio: `cli_` (clientId), `htk_` (hostToken).
-- **Código da sala (exceção, sem prefixo):** 8 caracteres em Crockford base32 (sem letras ambíguas), gerados com `customAlphabet` do nanoid. Exibido como `K7MP-2QXD`. Link: `/r/K7MP-2QXD`.
+- **IDs:** gerados com **nanoid**, com prefixo por domínio: `room_` (roomId), `cli_` (clientId), `htk_` (hostToken).
+- **`clientId` é credencial, `peerId` é público.** O `clientId` só viaja no `hello`: quem o conhece assume a sessão. Os outros membros da sala veem apenas o `peerId` (`peer_` + HMAC do `clientId` com um segredo do processo), estável entre reconexões. `kick-peer`, `signal` e o estado da sala usam só o `peerId`.
+- **ID da sala ≠ código de convite.** O `roomId` identifica a sala (repositório, sessões, `resume-host`) e nunca aparece na UI. O **código de convite** (exceção, sem prefixo) é só como as pessoas chegam nela: 8 caracteres em Crockford base32 (sem letras ambíguas), gerados com `customAlphabet` do nanoid. Exibido como `K7MP-2QXD`. Link: `/r/K7MP-2QXD`. O `join-room` aceita só o código, e o `resume-host` só o `roomId`.
 - **Dono e transmissor são conceitos separados no modelo.** Na Fase 1 são sempre a mesma pessoa, o que deixa aberto o caminho para vários hosts por sala no futuro.
 - **Quem cria recebe um `hostToken`** (guardado no `sessionStorage`) para reassumir a sala depois de cair.
 - **Host caiu:** a sala espera **60 s** mostrando "host reconnecting…" aos viewers. Se o host não voltar, a sala fecha.
-- **Estado:** em memória no servidor (`Map<code, Room>`).
+- **Estado:** em memória no servidor (`Map<roomId, Room>` mais um índice `inviteCode → roomId`).
 - **Lobby já na Fase 1**, mas enquanto o servidor roda na máquina do host ele só lista as salas daquele servidor.
 
 ### Usuários
@@ -162,14 +181,18 @@ Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz toc
 - **Consequência:** na Fase 1, **quem transmite é sempre a máquina que roda o servidor**.
 - **Fase 2:** domínio real apontando para o IP privado (`stream.dominio.com → 10.147.x.x`) com Let's Encrypt via DNS-01 no Caddy. Exige um binário com o módulo `caddy-dns` do provedor, compilado com `xcaddy` num estágio do Dockerfile (provedor: [PLACEHOLDER: provedor de DNS do domínio]). Certificado válido, sem instalar CA em nenhuma máquina. Alternativa: Tailscale com HTTPS do MagicDNS, se o grupo aceitar trocar de VPN.
 
-### STUN
-- Embutido no servidor de sinalização, dentro da rede ZeroTier. Garante um candidato `srflx` com o IP ZeroTier real (ver risco 11.1).
+### Sem STUN
+- **Descartado:** STUN embutido. Seria mais uma dependência só para descobrir um IP que o app já conhece.
+- **Por que não faz falta:** para a conexão sair, basta um dos lados anunciar um endereço alcançável. Quando o viewer manda o primeiro pacote ao IP do host, o host aprende o IP real do viewer pelo próprio pacote (candidato *peer-reflexive* do ICE), mesmo que o viewer tenha anunciado `xxxx.local`.
+- **Fase 1:** o host é a máquina do servidor, então o viewer já sabe o IP do host: é o `location.hostname` da página (`http://10.147.x.x:3000` → `10.147.x.x`). Se o mDNS não resolver pelo ZeroTier, o viewer troca o `xxxx.local` dos candidatos do host por esse endereço antes de entregá-los ao `RTCPeerConnection`. Sem mudança no protocolo.
+- **Fase 2 (host ≠ servidor):** o servidor manda no `welcome` o IP de cada cliente, que ele vê no WebSocket (o Caddy repassa em `X-Forwarded-For`), e cada lado troca o `.local` do outro por esse IP. Também sem dependência.
+- **STUN público não serve:** ele responde com o IP de internet, não com o IP do ZeroTier.
 
 ### Docker
 - **Fase 2**, não antes. Dockerfile multi-stage (servidor + build do front), com o Caddy da Fase 1 como edge.
 - **Caddy e WebSocket:** sem timeout de inatividade por padrão (`stream_timeout`: "no timeout", docs do `reverse_proxy`). Um reload da config derrubaria todos os sockets de uma vez, por isso `stream_close_delay 5m`.
-- **Não usar Docker Desktop no Windows para o servidor:** a VM com NAT faz o STUN responder com o IP interno do Docker e quebra o ICE.
-- Em servidor Linux: `network_mode: host`, ou portas UDP mapeadas explicitamente, para o STUN e um eventual SFU enxergarem o IP real.
+- **Não usar Docker Desktop no Windows para o servidor:** a VM com NAT faz o servidor ver o IP interno do Docker no lugar do IP dos clientes, e o IP mandado no `welcome` (Fase 2) sai errado.
+- Em servidor Linux: `network_mode: host`, ou portas UDP mapeadas explicitamente, para um eventual SFU enxergar o IP real.
 
 ### Banco de dados
 - **Nenhum por enquanto.** Salas ficam em memória (são efêmeras como as conexões), perfis ficam no `localStorage` e a mídia nunca passa pelo servidor.
@@ -187,7 +210,7 @@ Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz toc
 
 ## 11. Riscos a validar no spike (Fase 0)
 
-1. **ICE pelo ZeroTier com mDNS.** Sem permissão de câmera ou microfone, o Chrome esconde o IP local atrás de `xxxx.local`. Se o mDNS não resolver pela interface do ZeroTier, a conexão falha e a tela fica preta. Validar que o STUN embutido resolve isso e conferir o par de candidatos em `chrome://webrtc-internals`.
+1. **ICE pelo ZeroTier com mDNS.** Sem permissão de câmera ou microfone, o Chrome esconde o IP local atrás de `xxxx.local`. Se o mDNS não resolver pela interface do ZeroTier, a conexão falha e a tela fica preta. Primeiro testar sem nada: o ZeroTier repassa multicast, e o mDNS pode resolver. Se travar em "Connecting…", aplicar a troca de `.local` por `location.hostname` da seção 9. Conferir o par de candidatos no overlay de stats (`Route`) ou em `chrome://webrtc-internals`.
 2. **Latência real** com os ajustes da seção 8.
 3. **Áudio do sistema** no Chromium/Windows (tela inteira e aba).
 4. **6 viewers simultâneos:** FPS, CPU e se o encode é por hardware (`encoderImplementation`). Dá para simular com abas em 2 ou 3 máquinas.
@@ -199,7 +222,8 @@ O resultado do item 4 decide se o SFU entra antes do previsto. Os itens 2 e 4 ju
 
 ## 12. Fora do escopo da Fase 1
 
-- Chat e reações (`RTCDataChannel`), laser/ponteiro remoto, presets de qualidade, QR code, Picture-in-Picture.
+- Chat e reações (`RTCDataChannel`): o grupo já conversa na call. Laser/ponteiro remoto, QR code.
+- Presets de qualidade e controles de bitrate/FPS: Fase 2.
 - Vários hosts na mesma sala, gravação local (`MediaRecorder`).
 - Controle remoto (teclado e mouse), que exige host nativo.
 - Descoberta automática de salas via mDNS/broadcast, que provavelmente será cortada, já que o lobby cobre isso.

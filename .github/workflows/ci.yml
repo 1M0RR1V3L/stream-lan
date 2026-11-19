@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Every action is pinned by commit SHA: a tag moves. The comment names the version.
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Node only: pnpm comes from the next step, which owns the store cache.
+      - name: Install Node.js from mise.toml
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+        with:
+          install_args: node
+
+      # Reads the version from `packageManager` and caches the store by the lockfile.
+      - name: Install pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: true
+
+      # VP_GIT_HOOKS=0: `prepare` would otherwise install git hooks on the runner.
+      - name: Install the dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          VP_GIT_HOOKS: "0"
+
+      - name: Check format, lint and types
+        run: pnpm check
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build

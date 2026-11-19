@@ -33,3 +33,10 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Gerados pelo TanStack Router
+.tanstack
+
+# Worktrees e config local de agentes
+.claude/worktrees/
+.claude/*.local.json
