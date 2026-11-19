@@ -12,7 +12,11 @@ export const MAX_MESSAGE_BYTES = 64 * 1024;
 const InviteCode = v.pipe(v.string(), v.regex(INVITE_CODE_PATTERN));
 
 const RoomId = v.pipe(v.string(), v.startsWith("room_"), v.maxLength(64));
+
+// The clientId is the session credential and only ever travels in `hello`; everyone
+// else in the room addresses a person by the peerId the server derives from it.
 const ClientId = v.pipe(v.string(), v.startsWith("cli_"), v.maxLength(64));
+const PeerId = v.pipe(v.string(), v.startsWith("peer_"), v.maxLength(64));
 const HostToken = v.pipe(v.string(), v.startsWith("htk_"), v.maxLength(64));
 
 export const ProfileSchema = v.object({
@@ -73,8 +77,8 @@ export const ClientMessageSchema = v.variant("type", [
     type: v.literal("resume-host"),
   }),
   v.object({ state: HostStreamState, type: v.literal("stream-state") }),
-  v.object({ clientId: ClientId, type: v.literal("kick-peer") }),
-  v.object({ data: SignalDataSchema, to: ClientId, type: v.literal("signal") }),
+  v.object({ peerId: PeerId, type: v.literal("kick-peer") }),
+  v.object({ data: SignalDataSchema, to: PeerId, type: v.literal("signal") }),
 ]);
 
 export const ERROR_CODES = [
@@ -104,7 +108,7 @@ export type SignalData = v.InferOutput<typeof SignalDataSchema>;
 export type ClientMessage = v.InferOutput<typeof ClientMessageSchema>;
 
 export interface Peer {
-  clientId: string;
+  peerId: string;
   profile: Profile;
 }
 
@@ -133,7 +137,7 @@ export type RoomClosedReason = "host-ended" | "host-timeout";
 
 // The server builds these itself, so they are typed but never validated on receipt.
 export type ServerMessage =
-  | { type: "welcome"; clientId: string }
+  | { type: "welcome"; peerId: string }
   | { type: "room-list"; rooms: ListedRoom[] }
   | {
       type: "room-created";
@@ -143,7 +147,7 @@ export type ServerMessage =
     }
   | { type: "room-joined"; role: "host" | "viewer"; room: RoomState }
   | { type: "peer-joined"; peer: Peer }
-  | { type: "peer-left"; clientId: string }
+  | { type: "peer-left"; peerId: string }
   | { type: "host-reconnecting"; graceMs: number }
   | { type: "host-returned" }
   | { type: "room-closed"; reason: RoomClosedReason }

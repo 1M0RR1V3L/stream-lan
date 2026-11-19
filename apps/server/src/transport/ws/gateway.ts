@@ -50,6 +50,11 @@ export class Gateway {
         }
 
         if (message.type === "hello") {
+          // A socket that switches identity must not leave the old one behind in a room.
+          if (clientId !== undefined && clientId !== message.clientId) {
+            this.#release(clientId, connection);
+          }
+
           clientId = this.#hello(connection, message);
 
           return;
@@ -79,8 +84,8 @@ export class Gateway {
     }
 
     directory.attach(message.clientId, connection);
-    sessions.hello(message.clientId, message.profile);
-    connection.send({ clientId: message.clientId, type: "welcome" });
+    const session = sessions.hello(message.clientId, message.profile);
+    connection.send({ peerId: session.peerId, type: "welcome" });
 
     return message.clientId;
   }
@@ -133,7 +138,7 @@ export class Gateway {
       }
 
       case "kick-peer": {
-        return rooms.kick(session, message.clientId);
+        return rooms.kick(session, message.peerId);
       }
 
       case "signal": {

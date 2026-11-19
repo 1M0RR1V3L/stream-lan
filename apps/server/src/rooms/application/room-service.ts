@@ -11,10 +11,11 @@ import type {
   Visibility,
 } from "@stream-lan/shared";
 
-import { asPeer } from "../../sessions/domain/session.ts";
+import { asMember, toPeer } from "../../sessions/domain/session.ts";
 import type { Session } from "../../sessions/domain/session.ts";
 import type { SessionRepository } from "../../sessions/ports.ts";
 import {
+  clientIdOf,
   createRoom,
   hostTokenMatches,
   isHost,
@@ -79,7 +80,7 @@ export class RoomService {
     }
 
     const room = createRoom({
-      host: asPeer(session),
+      host: asMember(session),
       hostToken: createHostToken(),
       id: createRoomId(),
       inviteCode: this.#unusedInviteCode(),
@@ -122,12 +123,14 @@ export class RoomService {
       return refusal;
     }
 
-    room.viewers.set(session.clientId, session.profile);
+    const member = asMember(session);
+
+    room.viewers.set(session.clientId, member);
     this.#enter(session, room);
     this.#notifyJoined(session, room);
     this.#broadcast(
       room,
-      { peer: asPeer(session), type: "peer-joined" },
+      { peer: toPeer(member), type: "peer-joined" },
       session.clientId
     );
 
@@ -171,7 +174,7 @@ export class RoomService {
 
     clearTimeout(this.#graceTimers.get(roomId));
     this.#graceTimers.delete(roomId);
-    room.host = asPeer(session);
+    room.host = asMember(session);
     room.hostConnected = true;
     this.#enter(session, room);
     this.#notifyJoined(session, room);
@@ -197,7 +200,7 @@ export class RoomService {
     return undefined;
   }
 
-  kick(session: Session, clientId: string): ErrorCode | undefined {
+  kick(session: Session, peerId: string): ErrorCode | undefined {
     const room = this.#roomOf(session);
     const refusal = hostRefusal(room, session);
 
@@ -205,7 +208,9 @@ export class RoomService {
       return refusal ?? "not-in-room";
     }
 
-    if (!room.viewers.has(clientId)) {
+    const clientId = clientIdOf(room, peerId);
+
+    if (clientId === undefined || !room.viewers.has(clientId)) {
       return "peer-not-found";
     }
 
@@ -286,9 +291,14 @@ export class RoomService {
   }
 
   #removeViewer(room: Room, clientId: string) {
+    const viewer = room.viewers.get(clientId);
+
     room.viewers.delete(clientId);
     this.#release(clientId, room);
-    this.#broadcast(room, { clientId, type: "peer-left" });
+
+    if (viewer !== undefined) {
+      this.#broadcast(room, { peerId: viewer.peerId, type: "peer-left" });
+    }
   }
 
   #release(clientId: string, room: Room) {

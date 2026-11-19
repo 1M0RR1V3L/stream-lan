@@ -60,7 +60,7 @@ function updateRoom(room: RoomState, message: RoomUpdate): RoomState {
   switch (message.type) {
     case "peer-joined": {
       const others = room.viewers.filter(
-        (peer) => peer.clientId !== message.peer.clientId
+        (peer) => peer.peerId !== message.peer.peerId
       );
 
       return { ...room, viewers: [...others, message.peer] };
@@ -69,9 +69,7 @@ function updateRoom(room: RoomState, message: RoomUpdate): RoomState {
     case "peer-left": {
       return {
         ...room,
-        viewers: room.viewers.filter(
-          (peer) => peer.clientId !== message.clientId
-        ),
+        viewers: room.viewers.filter((peer) => peer.peerId !== message.peerId),
       };
     }
 

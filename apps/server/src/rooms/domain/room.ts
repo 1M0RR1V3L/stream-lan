@@ -3,12 +3,13 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type {
   ErrorCode,
   ListedRoom,
-  Peer,
-  Profile,
   RoomState,
   StreamState,
   Visibility,
 } from "@stream-lan/shared";
+
+import { toPeer } from "../../sessions/domain/session.ts";
+import type { Member } from "../../sessions/domain/session.ts";
 
 /** `id` is the room's identity; `inviteCode` is only how people find it. */
 export interface Room {
@@ -17,18 +18,19 @@ export interface Room {
   visibility: Visibility;
   passwordHash: Buffer | undefined;
   maxViewers: number;
-  host: Peer;
+  host: Member;
   hostToken: string;
   hostConnected: boolean;
   streamState: StreamState;
-  viewers: Map<string, Profile>;
+  /** Keyed by clientId. */
+  viewers: Map<string, Member>;
   banned: Set<string>;
 }
 
 export interface NewRoom {
   id: string;
   inviteCode: string;
-  host: Peer;
+  host: Member;
   hostToken: string;
   visibility: Visibility;
   password: string | undefined;
@@ -98,6 +100,13 @@ export function memberIds(room: Room): string[] {
   return [room.host.clientId, ...room.viewers.keys()];
 }
 
+/** The clientId behind a peerId, for members of this room only. */
+export function clientIdOf(room: Room, peerId: string): string | undefined {
+  const members = [room.host, ...room.viewers.values()];
+
+  return members.find((member) => member.peerId === peerId)?.clientId;
+}
+
 /** Mesh: every connection has the host on one end, so viewers never signal each other. */
 export function canSignal(room: Room, from: string, to: string): boolean {
   const members = memberIds(room);
@@ -113,16 +122,13 @@ export function canSignal(room: Room, from: string, to: string): boolean {
 export function roomState(room: Room): RoomState {
   return {
     hasPassword: room.passwordHash !== undefined,
-    host: room.host,
+    host: toPeer(room.host),
     hostConnected: room.hostConnected,
     id: room.id,
     inviteCode: room.inviteCode,
     maxViewers: room.maxViewers,
     streamState: room.streamState,
-    viewers: Array.from(room.viewers, ([clientId, profile]) => ({
-      clientId,
-      profile,
-    })),
+    viewers: Array.from(room.viewers.values(), toPeer),
     visibility: room.visibility,
   };
 }
@@ -130,7 +136,7 @@ export function roomState(room: Room): RoomState {
 export function listedRoom(room: Room): ListedRoom {
   return {
     hasPassword: room.passwordHash !== undefined,
-    host: room.host,
+    host: toPeer(room.host),
     id: room.id,
     inviteCode: room.inviteCode,
     maxViewers: room.maxViewers,

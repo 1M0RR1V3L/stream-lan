@@ -66,7 +66,7 @@ export class SignalingClient {
   #identity: StoredProfile;
   #entry: RoomEntry | undefined;
   #retries = 0;
-  #waiting: ((message: ServerMessage) => void) | undefined;
+  #reply: PromiseWithResolvers<ServerMessage> | undefined;
 
   constructor(identity: StoredProfile) {
     this.#identity = identity;
@@ -161,8 +161,8 @@ export class SignalingClient {
     this.#update({ ...this.#state, role: undefined, room: undefined });
   }
 
-  kick(clientId: string) {
-    this.#send({ clientId, type: "kick-peer" });
+  kick(peerId: string) {
+    this.#send({ peerId, type: "kick-peer" });
   }
 
   setStreamState(state: Exclude<StreamState, "idle">) {
@@ -213,6 +213,16 @@ export class SignalingClient {
   }
 
   #closed() {
+    // A create-room in flight is lost with the socket; replaying it would make a
+    // room nobody waits for, so the form gets an error and can try again.
+    if (this.#reply !== undefined) {
+      this.#reply.reject(
+        new Error("Lost the connection before the room was created. Try again.")
+      );
+      this.#reply = undefined;
+      this.#dropQueued("create-room");
+    }
+
     this.#update({ ...this.#state, connection: "reconnecting" });
     const delay = Math.min(MAX_BACKOFF_MS, 250 * 2 ** this.#retries);
     this.#retries += 1;
@@ -229,9 +239,14 @@ export class SignalingClient {
     }
 
     if (message.type !== "signal") {
-      this.#forgetEntryAfter(message);
-      this.#waiting?.(message);
-      this.#update(reduce(this.#state, message));
+      const refused = this.#forgetEntryAfter(message);
+      const next = reduce(this.#state, message);
+
+      this.#settleReply(message);
+      // A refused rejoin means the room this tab still shows is gone.
+      this.#update(
+        refused ? { ...next, role: undefined, room: undefined } : next
+      );
     }
 
     for (const listener of this.#messageListeners) {
@@ -239,27 +254,38 @@ export class SignalingClient {
     }
   }
 
-  #forgetEntryAfter(message: ServerMessage) {
+  /** Drops the entry once replaying it cannot work. True when the server refused it. */
+  #forgetEntryAfter(message: ServerMessage): boolean {
     const ended = message.type === "room-closed" || message.type === "kicked";
     const refused = message.type === "error" && ENTRY_ERRORS.has(message.code);
 
     if ((ended || refused) && this.#entry !== undefined) {
       forgetHostGrant(this.#entry.inviteCode);
       this.#entry = undefined;
+
+      return refused;
+    }
+
+    return false;
+  }
+
+  #settleReply(message: ServerMessage) {
+    if (message.type === "room-created" || message.type === "error") {
+      this.#reply?.resolve(message);
+      this.#reply = undefined;
     }
   }
 
+  #dropQueued(type: ClientMessage["type"]) {
+    const kept = this.#outbox.filter((message) => message.type !== type);
+
+    this.#outbox.splice(0, this.#outbox.length, ...kept);
+  }
+
   async #nextReply(): Promise<ServerMessage> {
-    const { promise, resolve } = Promise.withResolvers<ServerMessage>();
+    this.#reply = Promise.withResolvers<ServerMessage>();
 
-    this.#waiting = (message) => {
-      if (message.type === "room-created" || message.type === "error") {
-        this.#waiting = undefined;
-        resolve(message);
-      }
-    };
-
-    return await promise;
+    return await this.#reply.promise;
   }
 
   #hello(): ClientMessage {

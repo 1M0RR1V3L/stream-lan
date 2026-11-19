@@ -71,7 +71,7 @@ describe(parseClientMessage, () => {
         },
         kind: "candidate",
       },
-      to: "cli_V1StGXR8_Z5jdHi6B-myT",
+      to: "peer_V1StGXR8_Z5jdHi6B-myT",
       type: "signal",
     };
 

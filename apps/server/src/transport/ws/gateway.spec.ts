@@ -37,6 +37,11 @@ class FakeSocket {
     this.channel.receive(JSON.stringify(message));
   }
 
+  /** What the rest of the room calls this person, from the server's welcome. */
+  get peerId(): string {
+    return this.find("welcome")?.peerId ?? "";
+  }
+
   last(): ServerMessage | undefined {
     return this.inbox.at(-1);
   }
@@ -108,7 +113,7 @@ describe("joining a room", () => {
       room: { hasPassword: true, id: roomId, inviteCode },
     });
     expect(host.last()).toMatchObject({
-      peer: { clientId: "cli_ana" },
+      peer: { peerId: ana.peerId },
       type: "peer-joined",
     });
   });
@@ -151,12 +156,12 @@ describe("joining a room", () => {
     const ana = connect("cli_ana");
 
     ana.say({ inviteCode, type: "join-room" });
-    host.say({ clientId: "cli_ana", type: "kick-peer" });
+    host.say({ peerId: ana.peerId, type: "kick-peer" });
     ana.say({ inviteCode, type: "join-room" });
 
     expect(ana.find("kicked")).toBeDefined();
     expect(ana.last()).toMatchObject({ code: "banned" });
-    expect(host.find("peer-left")).toMatchObject({ clientId: "cli_ana" });
+    expect(host.find("peer-left")).toMatchObject({ peerId: ana.peerId });
   });
 
   it("lists only public rooms in the lobby", () => {
@@ -169,6 +174,38 @@ describe("joining a room", () => {
     expect(
       ana.find("room-list")?.rooms.map((room) => room.inviteCode)
     ).toStrictEqual([inviteCode]);
+  });
+});
+
+describe("identity", () => {
+  it("never shows a clientId, the session credential, to anyone else", () => {
+    const { host, inviteCode } = hostRoom();
+    const ana = connect("cli_ana");
+
+    ana.say({ inviteCode, type: "join-room" });
+    host.say({ type: "list-rooms" });
+
+    expect(JSON.stringify(ana.inbox)).not.toMatch(/cli_host/u);
+    expect(JSON.stringify(host.inbox)).not.toMatch(/cli_ana/u);
+    expect(ana.find("room-joined")?.room.host.peerId).toBe(host.peerId);
+  });
+
+  it("releases the first identity when a socket says hello as someone else", () => {
+    const { host, inviteCode } = hostRoom();
+    const ana = connect("cli_ana");
+    const anaPeerId = ana.peerId;
+
+    ana.say({ inviteCode, type: "join-room" });
+    ana.say({
+      clientId: "cli_other",
+      profile: { color: "#3366ff", nickname: "other" },
+      type: "hello",
+    });
+
+    expect(host.find("peer-left")).toStrictEqual({
+      peerId: anaPeerId,
+      type: "peer-left",
+    });
   });
 });
 
@@ -185,12 +222,12 @@ describe("relaying", () => {
 
     ana.say({ inviteCode, type: "join-room" });
     bia.say({ inviteCode, type: "join-room" });
-    host.say({ data, to: "cli_ana", type: "signal" });
-    ana.say({ data, to: "cli_bia", type: "signal" });
+    host.say({ data, to: ana.peerId, type: "signal" });
+    ana.say({ data, to: bia.peerId, type: "signal" });
 
     expect(ana.find("signal")).toStrictEqual({
       data,
-      from: "cli_host",
+      from: host.peerId,
       type: "signal",
     });
     expect(ana.last()).toMatchObject({ code: "peer-not-found" });
@@ -238,9 +275,10 @@ describe("when the host drops", () => {
     const back = connect("cli_host");
     back.say({ hostToken, roomId, type: "resume-host" });
 
+    // Same peerId as before the drop, so viewers accept the new offers.
     expect(back.last()).toMatchObject({
       role: "host",
-      room: { hostConnected: true },
+      room: { host: { peerId: host.peerId }, hostConnected: true },
       type: "room-joined",
     });
     expect(ana.last()).toStrictEqual({ type: "host-returned" });

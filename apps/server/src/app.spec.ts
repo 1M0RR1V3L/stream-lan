@@ -10,7 +10,11 @@ import { buildApp } from "./app.ts";
 const FrameSchema = v.pipe(
   v.string(),
   v.parseJson(),
-  v.looseObject({ hostToken: v.optional(v.string()), type: v.string() })
+  v.looseObject({
+    hostToken: v.optional(v.string()),
+    peerId: v.optional(v.string()),
+    type: v.string(),
+  })
 );
 
 type Frame = v.InferOutput<typeof FrameSchema>;
@@ -55,7 +59,8 @@ describe("/ws", () => {
 
     const [welcome, created, joined] = await received;
 
-    expect(welcome).toStrictEqual({ clientId: "cli_ana", type: "welcome" });
+    expect(welcome?.type).toBe("welcome");
+    expect(welcome?.peerId).toMatch(/^peer_/u);
     expect(created?.type).toBe("room-created");
     expect(created?.hostToken).toMatch(/^htk_/u);
     expect(joined).toMatchObject({ role: "host", type: "room-joined" });

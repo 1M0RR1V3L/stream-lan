@@ -1,6 +1,6 @@
 import type { ErrorCode, SignalData } from "@stream-lan/shared";
 
-import { canSignal } from "../../rooms/domain/room.ts";
+import { canSignal, clientIdOf } from "../../rooms/domain/room.ts";
 import type { Notifier, RoomRepository } from "../../rooms/ports.ts";
 import type { Session } from "../../sessions/domain/session.ts";
 
@@ -29,11 +29,13 @@ export class SignalRelay {
       return "not-in-room";
     }
 
-    if (!canSignal(room, session.clientId, to)) {
+    const target = clientIdOf(room, to);
+
+    if (target === undefined || !canSignal(room, session.clientId, target)) {
       return "peer-not-found";
     }
 
-    this.#notifier.send(to, { data, from: session.clientId, type: "signal" });
+    this.#notifier.send(target, { data, from: session.peerId, type: "signal" });
 
     return undefined;
   }

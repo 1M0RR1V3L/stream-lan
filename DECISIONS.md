@@ -73,7 +73,7 @@ Critério: um grupo de amigos consegue fazer uma sessão inteira (criar, entrar,
 
 ### Mensagens iniciais (proposta, a refinar no spike)
 
-**Cliente → servidor:** `hello` (clientId, perfil) · `list-rooms` · `create-room` · `join-room` (inviteCode, senha?) · `leave-room` · `resume-host` (roomId, hostToken) · `stream-state` (sharing / stopped) · `kick-peer` (clientId) · `signal` (offer / answer / ice para um peer)
+**Cliente → servidor:** `hello` (clientId, perfil) · `list-rooms` · `create-room` · `join-room` (inviteCode, senha?) · `leave-room` · `resume-host` (roomId, hostToken) · `stream-state` (sharing / stopped) · `kick-peer` (peerId) · `signal` (offer / answer / ice para um peerId)
 
 **Servidor → cliente:** `welcome` · `room-list` · `room-created` (roomId, inviteCode, hostToken) · `room-joined` (estado da sala) · `peer-joined` · `peer-left` · `host-reconnecting` · `host-returned` · `room-closed` · `stream-state` · `kicked` · `signal` · `error` (código + mensagem)
 
@@ -91,6 +91,7 @@ Critério: um grupo de amigos consegue fazer uma sessão inteira (criar, entrar,
 Na UI aparece como **Private / Public** + **Password (optional)**. **Private first:** no MVP toda sala nasce Private, e Public é opt-in.
 
 - **IDs:** gerados com **nanoid**, com prefixo por domínio: `room_` (roomId), `cli_` (clientId), `htk_` (hostToken).
+- **`clientId` é credencial, `peerId` é público.** O `clientId` só viaja no `hello`: quem o conhece assume a sessão. Os outros membros da sala veem apenas o `peerId` (`peer_` + HMAC do `clientId` com um segredo do processo), estável entre reconexões. `kick-peer`, `signal` e o estado da sala usam só o `peerId`.
 - **ID da sala ≠ código de convite.** O `roomId` identifica a sala (repositório, sessões, `resume-host`) e nunca aparece na UI. O **código de convite** (exceção, sem prefixo) é só como as pessoas chegam nela: 8 caracteres em Crockford base32 (sem letras ambíguas), gerados com `customAlphabet` do nanoid. Exibido como `K7MP-2QXD`. Link: `/r/K7MP-2QXD`. O `join-room` aceita só o código, e o `resume-host` só o `roomId`.
 - **Dono e transmissor são conceitos separados no modelo.** Na Fase 1 são sempre a mesma pessoa, o que deixa aberto o caminho para vários hosts por sala no futuro.
 - **Quem cria recebe um `hostToken`** (guardado no `sessionStorage`) para reassumir a sala depois de cair.

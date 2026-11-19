@@ -60,6 +60,12 @@ function audioOf(
   return captured === undefined ? "none" : "capture";
 }
 
+function stopAll(tracks: MediaStreamTrack[]) {
+  for (const track of tracks) {
+    track.stop();
+  }
+}
+
 function ignore() {
   // A sender whose connection already closed has nothing left to update.
 }
@@ -105,10 +111,19 @@ export class HostBroadcast {
 
   async #share() {
     const sharing = this.#video !== undefined;
+    const roomId = this.#signaling.getSnapshot().room?.id;
     this.#update({ error: undefined, phase: "picking" });
 
     try {
-      this.#useCapture(await captureDisplay(this.#state.mode));
+      const stream = await captureDisplay(this.#state.mode);
+
+      // The picker can stay open while the host leaves; a late pick must not go live.
+      if (this.#hosting(roomId)) {
+        this.#useCapture(stream);
+      } else {
+        stopAll(stream.getTracks());
+        this.#update({ phase: "idle" });
+      }
     } catch (error) {
       this.#update({
         error: error instanceof CaptureError ? error.message : UNEXPECTED,
@@ -142,8 +157,16 @@ export class HostBroadcast {
   }
 
   async #addAudioInput(deviceId: string | undefined) {
+    const roomId = this.#signaling.getSnapshot().room?.id;
+
     try {
       const track = await captureAudioInput(deviceId);
+
+      if (!this.#hosting(roomId)) {
+        stopAll([track]);
+
+        return;
+      }
 
       this.#audio?.stop();
       this.#audio = track;
@@ -162,8 +185,14 @@ export class HostBroadcast {
     }
   }
 
-  connectionTo(clientId: string): RTCPeerConnection | undefined {
-    return this.#viewers.get(clientId)?.link.connection;
+  connectionTo(peerId: string): RTCPeerConnection | undefined {
+    return this.#viewers.get(peerId)?.link.connection;
+  }
+
+  #hosting(roomId: string | undefined): boolean {
+    const { role, room } = this.#signaling.getSnapshot();
+
+    return role === "host" && roomId !== undefined && room?.id === roomId;
   }
 
   #useCapture(stream: MediaStream) {
@@ -196,16 +225,16 @@ export class HostBroadcast {
 
   #handle(message: ServerMessage) {
     if (message.type === "room-joined" && message.role === "host") {
-      this.#rejoined(message.room.viewers.map((peer) => peer.clientId));
+      this.#rejoined(message.room.viewers.map((peer) => peer.peerId));
 
       // A reloaded page lost its capture; the room must not keep saying "sharing".
       if (message.room.streamState === "sharing" && this.#video === undefined) {
         this.#signaling.setStreamState("stopped");
       }
     } else if (message.type === "peer-joined") {
-      this.#open(message.peer.clientId);
+      this.#open(message.peer.peerId);
     } else if (message.type === "peer-left") {
-      this.#close(message.clientId);
+      this.#close(message.peerId);
     } else if (message.type === "signal") {
       this.#viewers.get(message.from)?.link.receive(message.data).catch(ignore);
     }
@@ -213,12 +242,12 @@ export class HostBroadcast {
 
   // Viewers drop their connection whenever the host drops, so every link starts over.
   #rejoined(viewerIds: string[]) {
-    for (const clientId of this.#viewers.keys()) {
-      this.#close(clientId);
+    for (const peerId of this.#viewers.keys()) {
+      this.#close(peerId);
     }
 
-    for (const clientId of viewerIds) {
-      this.#open(clientId);
+    for (const peerId of viewerIds) {
+      this.#open(peerId);
     }
   }
 
@@ -233,7 +262,7 @@ export class HostBroadcast {
     }
   }
 
-  #open(clientId: string) {
+  #open(peerId: string) {
     if (this.#signaling.getSnapshot().role !== "host") {
       return;
     }
@@ -244,7 +273,7 @@ export class HostBroadcast {
       },
       polite: false,
       send: (data) => {
-        this.#signaling.signal(clientId, data);
+        this.#signaling.signal(peerId, data);
       },
     });
 
@@ -261,7 +290,7 @@ export class HostBroadcast {
 
     preferH264(video);
     tuneVideoSender(video.sender, this.#state.mode).catch(ignore);
-    this.#viewers.set(clientId, {
+    this.#viewers.set(peerId, {
       audio: audio.sender,
       link,
       video: video.sender,
@@ -269,9 +298,9 @@ export class HostBroadcast {
     this.#refreshPeers();
   }
 
-  #close(clientId: string) {
-    this.#viewers.get(clientId)?.link.close();
-    this.#viewers.delete(clientId);
+  #close(peerId: string) {
+    this.#viewers.get(peerId)?.link.close();
+    this.#viewers.delete(peerId);
     this.#refreshPeers();
   }
 
@@ -292,8 +321,8 @@ export class HostBroadcast {
 
   #refreshPeers() {
     const peers = Object.fromEntries(
-      Array.from(this.#viewers, ([clientId, viewer]) => [
-        clientId,
+      Array.from(this.#viewers, ([peerId, viewer]) => [
+        peerId,
         viewer.link.state,
       ])
     );

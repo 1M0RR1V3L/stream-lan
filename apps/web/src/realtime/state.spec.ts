@@ -5,12 +5,12 @@ import { initialState, reduce } from "./state.ts";
 import type { SignalingState } from "./state.ts";
 
 const ana = {
-  clientId: "cli_ana",
+  peerId: "peer_ana",
   profile: { color: "#ff8800", nickname: "Ana" },
 };
 
 const bia = {
-  clientId: "cli_bia",
+  peerId: "peer_bia",
   profile: { color: "#3366ff", nickname: "Bia" },
 };
 

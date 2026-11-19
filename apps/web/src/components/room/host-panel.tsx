@@ -29,18 +29,18 @@ const ViewerList = (props: { room: RoomState }) => {
         <ul className="flex flex-col divide-y border">
           {viewers.map((viewer) => (
             <li
-              key={viewer.clientId}
+              key={viewer.peerId}
               className="flex items-center justify-between p-2 text-xs"
             >
               <PeerName peer={viewer} />
               <span className="text-muted-foreground ml-auto px-2">
-                {peers[viewer.clientId] ?? "new"}
+                {peers[viewer.peerId] ?? "new"}
               </span>
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => {
-                  signaling.kick(viewer.clientId);
+                  signaling.kick(viewer.peerId);
                 }}
               >
                 Remove

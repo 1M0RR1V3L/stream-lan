@@ -70,7 +70,7 @@ export class ViewerWatch {
   #receive(from: string, data: SignalData) {
     const { role, room } = this.#signaling.getSnapshot();
 
-    if (role !== "viewer" || room?.host.clientId !== from) {
+    if (role !== "viewer" || room?.host.peerId !== from) {
       return;
     }
 
