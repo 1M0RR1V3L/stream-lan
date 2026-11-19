@@ -1,0 +1,12 @@
+{
+  "name": "@stream-lan/shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "nanoid": "catalog:",
+    "valibot": "catalog:"
+  }
+}
