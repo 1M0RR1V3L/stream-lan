@@ -19,7 +19,7 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 | :--- | :--- |
 | **0. Spike** (1–2 dias) | WebSocket mínimo + uma página de host e uma de viewer. Valida os riscos da seção 11 antes de investir no resto. O código pode virar a base do `apps/server`. |
 | **1. MVP web** | Monorepo, sinalização completa, salas, lobby, telas de host e viewer, ajustes de latência, overlay de stats, reconexão. Servidor roda na máquina do host. |
-| **2. Servidor dedicado** | Docker + Caddy (HTTPS real), lobby persistente, controles de bitrate/FPS. SFU se o mesh não aguentar 6+ viewers. |
+| **2. Servidor dedicado** | Docker + HTTPS real (DNS-01 no Caddy), lobby persistente, controles de bitrate/FPS. SFU se o mesh não aguentar 6+ viewers. |
 | **3. Host nativo** | **Só se as medições da Fase 1 mostrarem que o navegador não basta.** Desenho: host em Rust (Windows Graphics Capture + encode por GPU + WebRTC em Rust, via `str0m` ou `webrtc-rs`), viewers continuam no navegador. |
 
 > **Descartado:** "Tauri com tudo dentro" (o plano original da Fase 3). No Linux o Tauri usa WebKitGTK, que não tem WebRTC utilizável, e frames codificados em Rust não entram no `RTCPeerConnection` do webview. Trocar "só a captura" acabaria virando reescrever todo o pipeline de mídia. Tauri pode servir apenas como UI de controle do host nativo.
@@ -31,14 +31,15 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 | Item | Decisão |
 | :--- | :--- |
 | Linguagem | TypeScript em tudo |
-| Versões de ferramentas | **mise** (`mise.toml`): Node **26.13.1 LTS**, pnpm **12.21.0**. Repetidas em `packageManager` e `engines` no `package.json` raiz, e precisam ser atualizadas nos dois lugares juntos |
+| Versões de ferramentas | **mise** (`mise.toml`), local, sem nada instalado globalmente: Node **26.13.1 LTS**, pnpm **12.21.0**, Caddy **2.11.9** e demais CLIs. Repetidas em `packageManager` e `engines` no `package.json` raiz, e precisam ser atualizadas nos dois lugares juntos |
 | Monorepo | pnpm workspaces: `packages/shared`, `apps/server`, `apps/web` |
-| Servidor | Fastify + `@fastify/websocket` + `@fastify/static` (um processo, uma porta). STUN embutido |
+| Servidor | Fastify + `@fastify/websocket` (só sinalização) + STUN embutido. Escuta só em `127.0.0.1:3001`, atrás do Caddy |
+| Edge | **Caddy** (`Caddyfile` na raiz): serve o build da SPA (`try_files` para `index.html`), proxy de `/ws` para o Fastify, compressão zstd/gzip, `/assets/*` com cache imutável e `index.html` com `no-cache` |
 | Frontend | React + Vite + Tailwind CSS |
-| Rotas | **wouter** (cerca de 2 KB). O servidor faz SPA fallback para `index.html` |
-| Contratos | **Zod**, mensagens como discriminated union por `type`, em `packages/shared` |
-| Lint / formatação | ESLint + Prettier |
-| Testes | Vitest (`shared` e `server`). A parte de WebRTC é testada manualmente |
+| Rotas | **TanStack Router** (`@tanstack/react-router` + `@tanstack/router-plugin` no Vite, rotas por arquivo). Build como SPA |
+| Contratos | **Valibot**, mensagens como union discriminada por `type` (`v.variant`), em `packages/shared` |
+| Lint / formatação | **Vite+** (`vite-plus`): `vp lint` e `vp fmt`, como no t3code |
+| Testes | Vitest via `vp test` (`shared` e `server`). A parte de WebRTC é testada manualmente |
 | Scripts | No `package.json` (`pnpm -r --parallel dev` etc.). O mise cuida só das versões, sem `[tasks]` |
 | Dev | Vite faz proxy de `/ws` para o Fastify |
 
@@ -66,12 +67,13 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 
 | Campo | Valores | Efeito |
 | :--- | :--- | :--- |
-| `visibility` | `listed` / `unlisted` | `listed` aparece no lobby, `unlisted` só pelo link ou código |
+| `visibility` | `unlisted` (padrão) / `listed` | `listed` aparece no lobby, `unlisted` só pelo link ou código |
 | `password` | opcional | Exigida no `join-room`, independente da visibilidade |
 
-Na UI aparece como **Public / Private** + **Password (optional)**.
+Na UI aparece como **Private / Public** + **Password (optional)**. **Private first:** no MVP toda sala nasce Private, e Public é opt-in.
 
-- **Código:** 8 caracteres em Crockford base32 (sem letras ambíguas), exibido como `K7MP-2QXD`. Link: `/r/K7MP-2QXD`.
+- **IDs:** gerados com **nanoid**, com prefixo por domínio: `cli_` (clientId), `htk_` (hostToken).
+- **Código da sala (exceção, sem prefixo):** 8 caracteres em Crockford base32 (sem letras ambíguas), gerados com `customAlphabet` do nanoid. Exibido como `K7MP-2QXD`. Link: `/r/K7MP-2QXD`.
 - **Dono e transmissor são conceitos separados no modelo.** Na Fase 1 são sempre a mesma pessoa, o que deixa aberto o caminho para vários hosts por sala no futuro.
 - **Quem cria recebe um `hostToken`** (guardado no `sessionStorage`) para reassumir a sala depois de cair.
 - **Host caiu:** a sala espera **60 s** mostrando "host reconnecting…" aos viewers. Se o host não voltar, a sala fecha.
@@ -80,7 +82,7 @@ Na UI aparece como **Public / Private** + **Password (optional)**.
 
 ### Usuários
 
-- **Sem conta.** Perfil local: apelido + cor/avatar gerado + `clientId` (UUID gerado no navegador), tudo no `localStorage`.
+- **Sem conta.** Perfil local: apelido + cor/avatar gerado + `clientId` (`cli_` + nanoid, gerado no navegador), tudo no `localStorage`.
 - O `clientId` reconhece a mesma pessoa entre reconexões. Se um dia existirem contas, esse perfil é migrado para elas.
 
 ---
@@ -110,8 +112,23 @@ Foco em **Chromium e Firefox**, com progressive enhancement: cada recurso é det
 | :--- | :--- | :--- | :--- |
 | Assistir | ✅ | ✅ | ✅ (inclui iOS) |
 | Transmitir tela | ✅ | ✅ | ✅ (só desktop) |
-| Áudio do sistema | ✅ (tela inteira no Windows ou aba) | ❌ | ❌ |
+| Áudio do sistema | ✅ (tela inteira no Windows ou aba; Linux: ver abaixo) | ❌ | ❌ |
 | Ajustes finos de latência | ✅ | parcial | parcial |
+
+### Áudio do sistema com host Linux
+
+Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz tocado fora do navegador, pico medido na track capturada.
+
+| Rota | Resultado |
+| :--- | :--- |
+| Áudio de aba, sem flag | ✅ track "Tab audio" |
+| Tela inteira, sem flag | ❌ sem track de áudio. No código do Chromium, `kPulseaudioLoopbackForScreenShare` vem desligada por padrão |
+| Tela inteira com `chrome://flags/#pulseaudio-loopback-for-screen-share` + `systemAudio: "include"` | ✅ track "System Audio" |
+| Microfone virtual: `pactl load-module module-remap-source master=<sink>.monitor`, capturado com `getUserMedia` | ✅ a fonte aparece como microfone. Os monitores do PipeWire não aparecem direto no `enumerateDevices` |
+
+- **Não coberto:** a rota com flag foi testada via XWayland (`--ozone-platform=x11`). No Wayland nativo a tela é escolhida no seletor do portal, o que ainda falta testar.
+- **Risco da flag:** a issue 515427046 do Chromium descreve um double-free no serviço de áudio do Linux, que roda fora do sandbox, alcançável pelo `getDisplayMedia` com o loopback ligado.
+- **Para o host Linux, a UI deve oferecer:** áudio de aba (padrão) ou o microfone virtual.
 
 **Avisos obrigatórios na UI do host:**
 - compartilhar uma **janela** específica normalmente não captura áudio;
@@ -141,15 +158,16 @@ Foco em **Chromium e Firefox**, com progressive enhancement: cada recurso é det
 ## 9. Infraestrutura
 
 ### HTTPS
-- **Fase 1: sem HTTPS.** Só quem transmite precisa de contexto seguro (`getDisplayMedia`), e `localhost` já conta como seguro. O host abre `http://localhost:3000`, os viewers abrem `http://10.147.x.x:3000`.
+- **Fase 1: sem HTTPS.** Só quem transmite precisa de contexto seguro (`getDisplayMedia`), e `localhost` já conta como seguro. O host abre `http://localhost:3000`, os viewers abrem `http://10.147.x.x:3000` (porta do Caddy).
 - **Consequência:** na Fase 1, **quem transmite é sempre a máquina que roda o servidor**.
-- **Fase 2:** domínio real apontando para o IP privado (`stream.dominio.com → 10.147.x.x`) com Let's Encrypt via DNS-01 no Caddy. Certificado válido, sem instalar CA em nenhuma máquina. Alternativa: Tailscale com HTTPS do MagicDNS, se o grupo aceitar trocar de VPN.
+- **Fase 2:** domínio real apontando para o IP privado (`stream.dominio.com → 10.147.x.x`) com Let's Encrypt via DNS-01 no Caddy. Exige um binário com o módulo `caddy-dns` do provedor, compilado com `xcaddy` num estágio do Dockerfile (provedor: [PLACEHOLDER: provedor de DNS do domínio]). Certificado válido, sem instalar CA em nenhuma máquina. Alternativa: Tailscale com HTTPS do MagicDNS, se o grupo aceitar trocar de VPN.
 
 ### STUN
 - Embutido no servidor de sinalização, dentro da rede ZeroTier. Garante um candidato `srflx` com o IP ZeroTier real (ver risco 11.1).
 
 ### Docker
-- **Fase 2**, não antes. Dockerfile multi-stage (servidor + build do front) e Caddy.
+- **Fase 2**, não antes. Dockerfile multi-stage (servidor + build do front), com o Caddy da Fase 1 como edge.
+- **Caddy e WebSocket:** sem timeout de inatividade por padrão (`stream_timeout`: "no timeout", docs do `reverse_proxy`). Um reload da config derrubaria todos os sockets de uma vez, por isso `stream_close_delay 5m`.
 - **Não usar Docker Desktop no Windows para o servidor:** a VM com NAT faz o STUN responder com o IP interno do Docker e quebra o ICE.
 - Em servidor Linux: `network_mode: host`, ou portas UDP mapeadas explicitamente, para o STUN e um eventual SFU enxergarem o IP real.
 

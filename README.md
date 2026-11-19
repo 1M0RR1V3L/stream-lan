@@ -4,7 +4,8 @@ Compartilhamento de tela e áudio do sistema P2P, com baixa latência, entre ami
 
 - **Sinalização:** Node.js + Fastify + WebSocket (troca de SDP/ICE)
 - **Mídia:** WebRTC direto entre host e espectadores (UDP)
-- **Frontend:** React + Vite + Tailwind
+- **Frontend:** React + Vite + Tailwind + TanStack Router (SPA)
+- **Edge:** Caddy (build estático + proxy de `/ws`)
 - **Monorepo:** pnpm workspaces
 
 > **Status:** planejamento / pré-MVP. Ainda não há código.
@@ -24,9 +25,10 @@ stream-lan/
 ├── packages/
 │   └── shared/        # Contratos TypeScript (eventos WebSocket, payloads SDP/ICE, estado da sala)
 ├── apps/
-│   ├── server/        # Fastify (WebSocket de sinalização + STUN + entrega do build web)
-│   └── web/           # React + Vite (captura de tela, player, controles de sala)
+│   ├── server/        # Fastify (WebSocket de sinalização + STUN)
+│   └── web/           # React + Vite + TanStack Router (captura de tela, player, controles de sala)
 ├── docs/              # Arquitetura, análises e decisões
+├── Caddyfile          # Edge (SPA + proxy de /ws)
 ├── docker-compose.yml
 ├── Dockerfile
 └── pnpm-workspace.yaml
