@@ -178,7 +178,11 @@ export class RoomService {
     room.hostConnected = true;
     this.#enter(session, room);
     this.#notifyJoined(session, room);
-    this.#broadcast(room, { type: "host-returned" }, session.clientId);
+    this.#broadcast(
+      room,
+      { host: toPeer(room.host), type: "host-returned" },
+      session.clientId
+    );
 
     return undefined;
   }
@@ -310,9 +314,13 @@ export class RoomService {
     }
   }
 
+  // A host who dropped and moved to another room is still `room.host` here until the
+  // grace period ends; only people whose session points at this room hear about it.
   #broadcast(room: Room, message: ServerMessage, except?: string) {
     for (const clientId of memberIds(room)) {
-      if (clientId !== except) {
+      const inRoom = this.#sessions.get(clientId)?.roomId === room.id;
+
+      if (clientId !== except && inRoom) {
         this.#notifier.send(clientId, message);
       }
     }

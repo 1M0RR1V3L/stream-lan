@@ -1,8 +1,4 @@
-import type {
-  ClientMessage,
-  ServerMessage,
-  SignalData,
-} from "@stream-lan/shared";
+import type { SignalData } from "@stream-lan/shared";
 import {
   afterEach,
   beforeEach,
@@ -12,99 +8,26 @@ import {
   vi,
 } from "vite-plus/test";
 
-import { createGateway } from "../../app.ts";
-import type { Channel, Gateway } from "./gateway.ts";
+import { FakeSocket, createWorld } from "./test-world.ts";
+import type { World } from "./test-world.ts";
 
-const GRACE_MS = 60_000;
-
-class FakeSocket {
-  readonly inbox: ServerMessage[] = [];
-  readonly channel: Channel;
-  closed = false;
-
-  constructor(gateway: Gateway) {
-    this.channel = gateway.open({
-      close: () => {
-        this.closed = true;
-      },
-      send: (message) => {
-        this.inbox.push(message);
-      },
-    });
-  }
-
-  say(message: ClientMessage) {
-    this.channel.receive(JSON.stringify(message));
-  }
-
-  /** What the rest of the room calls this person, from the server's welcome. */
-  get peerId(): string {
-    return this.find("welcome")?.peerId ?? "";
-  }
-
-  last(): ServerMessage | undefined {
-    return this.inbox.at(-1);
-  }
-
-  find<T extends ServerMessage["type"]>(type: T) {
-    return this.inbox.findLast(
-      (message): message is Extract<ServerMessage, { type: T }> =>
-        message.type === type
-    );
-  }
-}
-
-let gateway: Gateway;
+let world: World;
 
 beforeEach(() => {
-  gateway = createGateway({ hostGraceMs: GRACE_MS, maxViewers: 2 });
+  world = createWorld();
 });
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-function connect(clientId: string): FakeSocket {
-  const socket = new FakeSocket(gateway);
-
-  socket.say({
-    clientId,
-    profile: { color: "#3366ff", nickname: clientId.slice(4) },
-    type: "hello",
-  });
-
-  return socket;
-}
-
-function hostRoom(
-  options: { id?: string; password?: string; listed?: boolean } = {}
-) {
-  const host = connect(options.id ?? "cli_host");
-
-  host.say({
-    password: options.password,
-    type: "create-room",
-    visibility: options.listed === true ? "listed" : "unlisted",
-  });
-
-  const created = host.find("room-created");
-
-  if (created === undefined) {
-    throw new Error("room was not created");
-  }
-
-  return {
-    host,
-    hostToken: created.hostToken,
-    inviteCode: created.inviteCode,
-    roomId: created.roomId,
-  };
-}
-
 describe("joining a room", () => {
   it("lets a viewer in with the right password and tells the host", () => {
-    const { host, inviteCode, roomId } = hostRoom({ password: "hunter2" });
-    const ana = connect("cli_ana");
+    const { host, inviteCode, roomId } = world.hostRoom({
+      password: "hunter2",
+    });
+
+    const ana = world.connect("cli_ana");
 
     ana.say({ inviteCode, password: "hunter2", type: "join-room" });
 
@@ -119,8 +42,8 @@ describe("joining a room", () => {
   });
 
   it("finds the room by its invite code, never by its ID", () => {
-    const { roomId } = hostRoom();
-    const ana = connect("cli_ana");
+    const { roomId } = world.hostRoom();
+    const ana = world.connect("cli_ana");
 
     ana.say({ inviteCode: roomId, type: "join-room" });
 
@@ -129,20 +52,20 @@ describe("joining a room", () => {
   });
 
   it("refuses a missing password, an unknown code, and a full room", () => {
-    const { inviteCode } = hostRoom({ password: "hunter2" });
-    const ana = connect("cli_ana");
+    const { inviteCode } = world.hostRoom({ password: "hunter2" });
+    const ana = world.connect("cli_ana");
 
     ana.say({ inviteCode, type: "join-room" });
     expect(ana.last()).toMatchObject({ code: "wrong-password" });
     ana.say({ inviteCode: "00000000", type: "join-room" });
     expect(ana.last()).toMatchObject({ code: "room-not-found" });
 
-    connect("cli_bia").say({
+    world.connect("cli_bia").say({
       inviteCode,
       password: "hunter2",
       type: "join-room",
     });
-    connect("cli_caio").say({
+    world.connect("cli_caio").say({
       inviteCode,
       password: "hunter2",
       type: "join-room",
@@ -152,8 +75,8 @@ describe("joining a room", () => {
   });
 
   it("keeps a removed viewer out", () => {
-    const { host, inviteCode } = hostRoom();
-    const ana = connect("cli_ana");
+    const { host, inviteCode } = world.hostRoom();
+    const ana = world.connect("cli_ana");
 
     ana.say({ inviteCode, type: "join-room" });
     host.say({ peerId: ana.peerId, type: "kick-peer" });
@@ -165,9 +88,9 @@ describe("joining a room", () => {
   });
 
   it("lists only public rooms in the lobby", () => {
-    hostRoom();
-    const { inviteCode } = hostRoom({ id: "cli_host2", listed: true });
-    const ana = connect("cli_ana");
+    world.hostRoom();
+    const { inviteCode } = world.hostRoom({ id: "cli_host2", listed: true });
+    const ana = world.connect("cli_ana");
 
     ana.say({ type: "list-rooms" });
 
@@ -179,8 +102,8 @@ describe("joining a room", () => {
 
 describe("identity", () => {
   it("never shows a clientId, the session credential, to anyone else", () => {
-    const { host, inviteCode } = hostRoom();
-    const ana = connect("cli_ana");
+    const { host, inviteCode } = world.hostRoom();
+    const ana = world.connect("cli_ana");
 
     ana.say({ inviteCode, type: "join-room" });
     host.say({ type: "list-rooms" });
@@ -191,8 +114,8 @@ describe("identity", () => {
   });
 
   it("releases the first identity when a socket says hello as someone else", () => {
-    const { host, inviteCode } = hostRoom();
-    const ana = connect("cli_ana");
+    const { host, inviteCode } = world.hostRoom();
+    const ana = world.connect("cli_ana");
     const anaPeerId = ana.peerId;
 
     ana.say({ inviteCode, type: "join-room" });
@@ -211,9 +134,9 @@ describe("identity", () => {
 
 describe("relaying", () => {
   it("connects the host with a viewer, never two viewers", () => {
-    const { host, inviteCode } = hostRoom();
-    const ana = connect("cli_ana");
-    const bia = connect("cli_bia");
+    const { host, inviteCode } = world.hostRoom();
+    const ana = world.connect("cli_ana");
+    const bia = world.connect("cli_bia");
 
     const data: SignalData = {
       description: { sdp: "v=0", type: "offer" },
@@ -235,7 +158,7 @@ describe("relaying", () => {
   });
 
   it("refuses everything before hello and any malformed frame", () => {
-    const stranger = new FakeSocket(gateway);
+    const stranger = new FakeSocket(world.gateway);
 
     stranger.say({ type: "list-rooms" });
     expect(stranger.last()).toMatchObject({ code: "hello-required" });
@@ -244,8 +167,8 @@ describe("relaying", () => {
   });
 
   it("lets only the host announce the stream state", () => {
-    const { host, inviteCode } = hostRoom();
-    const ana = connect("cli_ana");
+    const { host, inviteCode } = world.hostRoom();
+    const ana = world.connect("cli_ana");
 
     ana.say({ inviteCode, type: "join-room" });
     ana.say({ state: "sharing", type: "stream-state" });
@@ -254,80 +177,6 @@ describe("relaying", () => {
     expect(ana.last()).toStrictEqual({
       state: "sharing",
       type: "stream-state",
-    });
-  });
-});
-
-describe("when the host drops", () => {
-  it("holds the room for the grace period and hands it back with the token", () => {
-    vi.useFakeTimers();
-    const { host, hostToken, inviteCode, roomId } = hostRoom();
-    const ana = connect("cli_ana");
-
-    ana.say({ inviteCode, type: "join-room" });
-    host.channel.close();
-    expect(ana.last()).toStrictEqual({
-      graceMs: GRACE_MS,
-      type: "host-reconnecting",
-    });
-
-    vi.advanceTimersByTime(GRACE_MS - 1);
-    const back = connect("cli_host");
-    back.say({ hostToken, roomId, type: "resume-host" });
-
-    // Same peerId as before the drop, so viewers accept the new offers.
-    expect(back.last()).toMatchObject({
-      role: "host",
-      room: { host: { peerId: host.peerId }, hostConnected: true },
-      type: "room-joined",
-    });
-    expect(ana.last()).toStrictEqual({ type: "host-returned" });
-    vi.advanceTimersByTime(1);
-    expect(ana.find("room-closed")).toBeUndefined();
-  });
-
-  it("closes the room when the grace period runs out", () => {
-    vi.useFakeTimers();
-    const { host, hostToken, inviteCode, roomId } = hostRoom();
-    const ana = connect("cli_ana");
-
-    ana.say({ inviteCode, type: "join-room" });
-    host.channel.close();
-    vi.advanceTimersByTime(GRACE_MS);
-
-    expect(ana.last()).toStrictEqual({
-      reason: "host-timeout",
-      type: "room-closed",
-    });
-    const late = connect("cli_host");
-    late.say({ hostToken, roomId, type: "resume-host" });
-    expect(late.last()).toMatchObject({ code: "room-not-found" });
-  });
-
-  it("refuses to hand the room to someone without the token", () => {
-    const { roomId } = hostRoom();
-    const thief = connect("cli_thief");
-
-    thief.say({ hostToken: "htk_guessed", roomId, type: "resume-host" });
-
-    expect(thief.last()).toMatchObject({ code: "invalid-host-token" });
-  });
-
-  it("treats a second hello with the same clientId as the reconnect", () => {
-    const { host, hostToken, inviteCode, roomId } = hostRoom();
-    const ana = connect("cli_ana");
-
-    ana.say({ inviteCode, type: "join-room" });
-    const newTab = connect("cli_host");
-    const before = ana.inbox.length;
-    newTab.say({ hostToken, roomId, type: "resume-host" });
-    host.channel.close();
-
-    expect(host.closed).toBe(true);
-    expect(ana.inbox.slice(before)).toStrictEqual([{ type: "host-returned" }]);
-    expect(newTab.last()).toMatchObject({
-      role: "host",
-      type: "room-joined",
     });
   });
 });

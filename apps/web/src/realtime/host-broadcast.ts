@@ -162,7 +162,8 @@ export class HostBroadcast {
     try {
       const track = await captureAudioInput(deviceId);
 
-      if (!this.#hosting(roomId)) {
+      // Audio only rides along a shared screen; a pick after "Stop sharing" is dropped.
+      if (!this.#hosting(roomId) || this.#video === undefined) {
         stopAll([track]);
 
         return;
@@ -253,7 +254,11 @@ export class HostBroadcast {
 
   #followRoom() {
     const { role } = this.#signaling.getSnapshot();
-    const active = this.#viewers.size > 0 || this.#video !== undefined;
+
+    const active =
+      this.#viewers.size > 0 ||
+      this.#video !== undefined ||
+      this.#audio !== undefined;
 
     if (role !== "host" && active) {
       this.#release();

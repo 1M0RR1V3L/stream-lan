@@ -149,7 +149,7 @@ export type ServerMessage =
   | { type: "peer-joined"; peer: Peer }
   | { type: "peer-left"; peerId: string }
   | { type: "host-reconnecting"; graceMs: number }
-  | { type: "host-returned" }
+  | { type: "host-returned"; host: Peer }
   | { type: "room-closed"; reason: RoomClosedReason }
   | { type: "stream-state"; state: StreamState }
   | { type: "kicked" }

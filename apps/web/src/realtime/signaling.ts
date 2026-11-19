@@ -131,7 +131,8 @@ export class SignalingClient {
       return;
     }
 
-    if (this.#state.room !== undefined) {
+    // Also leave a room whose entry is still on its way, or the server refuses this one.
+    if (this.#state.room !== undefined || this.#entry !== undefined) {
       this.leaveRoom();
     }
 
@@ -150,11 +151,16 @@ export class SignalingClient {
   }
 
   leaveRoom() {
-    const inviteCode = this.#state.room?.inviteCode;
+    const inviteCode = this.#state.room?.inviteCode ?? this.#entry?.inviteCode;
 
     if (inviteCode !== undefined) {
       forgetHostGrant(inviteCode);
-      this.#send({ type: "leave-room" });
+    }
+
+    // Never queued: a dropped socket already took this tab out of the room, and a
+    // queued leave would land after the next join and take it out of that one.
+    if (inviteCode !== undefined && this.#state.connection === "open") {
+      this.#raw({ type: "leave-room" });
     }
 
     this.#entry = undefined;

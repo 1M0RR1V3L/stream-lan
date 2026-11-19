@@ -78,7 +78,8 @@ function updateRoom(room: RoomState, message: RoomUpdate): RoomState {
     }
 
     case "host-returned": {
-      return { ...room, hostConnected: true };
+      // The host can come back under another peerId; viewers take offers from this one.
+      return { ...room, host: message.host, hostConnected: true };
     }
 
     case "stream-state": {

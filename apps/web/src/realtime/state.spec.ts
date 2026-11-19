@@ -52,7 +52,7 @@ describe(reduce, () => {
   it("ignores room updates that arrive after leaving", () => {
     const left = reduce(inRoom, { type: "kicked" });
 
-    expect(reduce(left, { type: "host-returned" })).toBe(left);
+    expect(reduce(left, { host: ana, type: "host-returned" })).toBe(left);
   });
 
   it("clears a previous error once the room is joined", () => {
