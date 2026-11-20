@@ -4,6 +4,7 @@ import { Button, buttonVariants } from "@stream-lan/ui/components/button";
 import { Input } from "@stream-lan/ui/components/input";
 import { Link } from "@tanstack/react-router";
 
+import { shareLink } from "@/lib/share-link";
 import { signaling, useBroadcast } from "@/realtime/hooks";
 import type { Notice } from "@/realtime/state";
 
@@ -62,7 +63,12 @@ function copy(text: string) {
 
 const HostPanel = (props: { room: RoomState; notice: Notice | undefined }) => {
   const display = formatInviteCode(props.room.inviteCode);
-  const link = new URL(`/r/${display}`, location.origin).href;
+
+  const link = shareLink(
+    `/r/${display}`,
+    location.href,
+    import.meta.env.VITE_ZEROTIER_HOST
+  );
 
   return (
     <section className="flex flex-col gap-6">
