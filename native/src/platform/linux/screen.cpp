@@ -1,4 +1,3 @@
-#include <drm_fourcc.h>
 #include <spa/param/video/raw.h>
 
 #include <array>
@@ -18,21 +17,16 @@ namespace {
 constexpr int kBytesPerPixel = 4;
 constexpr std::size_t kPodBuffer = 2048;
 
-struct Format {
-  PixelFormat pixels;
-  std::uint32_t drm;
-};
-
-std::optional<Format> format_of(std::uint32_t spa_format) {
+std::optional<PixelFormat> format_of(std::uint32_t spa_format) {
   switch (spa_format) {
     case SPA_VIDEO_FORMAT_BGRx:
-      return Format{PixelFormat::Bgrx, DRM_FORMAT_XRGB8888};
+      return PixelFormat::Bgrx;
     case SPA_VIDEO_FORMAT_BGRA:
-      return Format{PixelFormat::Bgra, DRM_FORMAT_ARGB8888};
+      return PixelFormat::Bgra;
     case SPA_VIDEO_FORMAT_RGBx:
-      return Format{PixelFormat::Rgbx, DRM_FORMAT_XBGR8888};
+      return PixelFormat::Rgbx;
     case SPA_VIDEO_FORMAT_RGBA:
-      return Format{PixelFormat::Rgba, DRM_FORMAT_ABGR8888};
+      return PixelFormat::Rgba;
     default:
       return std::nullopt;
   }
@@ -44,7 +38,7 @@ pw_stream_flags capture_flags() {
 
 class ScreenCapture final : public Capture {
  public:
-  ScreenCapture(int fps, bool gpu_frames, OnFrame on_frame)
+  ScreenCapture(int fps, OnFrame on_frame)
       : session_(portal::Session::open()),
         on_frame_(std::move(on_frame)),
         pipewire_("stream-lan-screen") {
@@ -71,20 +65,11 @@ class ScreenCapture final : public Capture {
       spa_pod_builder builder{};
       spa_pod_builder_init(&builder, buffer.data(), buffer.size());
       const auto rate = static_cast<std::uint32_t>(fps);
-      // ponytail: only LINEAR is offered, which every GPU can import but makes the
-      // compositor blit once; querying EGL for tiled modifiers would skip that blit.
-      std::array<const spa_pod*, 3> params{};
-      std::uint32_t count = 0;
-
-      if (gpu_frames) {
-        params[count++] = stream_lan_video_format_dmabuf(&builder, rate, SPA_VIDEO_FORMAT_BGRx,
-                                                         DRM_FORMAT_MOD_LINEAR);
-        params[count++] = stream_lan_video_format_dmabuf(&builder, rate, SPA_VIDEO_FORMAT_BGRA,
-                                                         DRM_FORMAT_MOD_LINEAR);
-      }
-
-      // Shared memory stays last, as the fallback when the compositor cannot export.
-      params[count++] = stream_lan_video_format(&builder, rate);
+      // ponytail: shared memory only. COSMIC accepts a fixed LINEAR DMA-BUF and then fails
+      // to allocate it; offering its modifiers with DONT_FIXATE and fixating one here
+      // (PipeWire's dma-buf negotiation) would bring zero copy back for the portal.
+      std::array<const spa_pod*, 1> params{stream_lan_video_format(&builder, rate)};
+      const auto count = static_cast<std::uint32_t>(params.size());
 
       if (pw_stream_connect(pipewire_.stream(), PW_DIRECTION_INPUT, session_->node_id(),
                             capture_flags(), params.data(), count) < 0) {
@@ -119,25 +104,19 @@ class ScreenCapture final : public Capture {
     std::uint32_t format = 0;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    std::uint64_t modifier = 0;
-    int has_modifier = 0;
-
-    if (stream_lan_parse_video(param, &format, &width, &height, &modifier, &has_modifier) != 0) {
+    if (stream_lan_parse_video(param, &format, &width, &height) != 0) {
       return;
     }
 
     self->format_ = format_of(format);
     self->width_ = static_cast<int>(width);
     self->height_ = static_cast<int>(height);
-    self->dmabuf_ = has_modifier != 0;
-    self->modifier_ = modifier;
-    std::cout << "screen: " << width << 'x' << height << ", "
-              << (self->dmabuf_ ? "DMA-BUF (zero copy)" : "shared memory") << '\n';
+    std::cout << "screen: " << width << 'x' << height << ", shared memory\n";
 
     std::array<std::uint8_t, kPodBuffer> buffer{};
     spa_pod_builder builder{};
     spa_pod_builder_init(&builder, buffer.data(), buffer.size());
-    std::array<const spa_pod*, 2> params{stream_lan_video_buffers(&builder, self->dmabuf_ ? 1 : 0),
+    std::array<const spa_pod*, 2> params{stream_lan_video_buffers(&builder),
                                          stream_lan_video_damage(&builder)};
     pw_stream_update_params(self->pipewire_.stream(), params.data(), params.size());
   }
@@ -167,63 +146,38 @@ class ScreenCapture final : public Capture {
       return;
     }
 
-    RawFrame frame{nullptr, width_, height_, 0, format_->pixels, std::chrono::steady_clock::now()};
+    RawFrame frame{nullptr, width_, height_, 0, *format_, std::chrono::steady_clock::now()};
     const int damage = stream_lan_frame_changed(&buffer);
     damage_listed_ = damage_listed_ || damage == 1;
     // Some compositors attach the damage meta but never fill it, so an empty list means
     // "unchanged" only once this one has listed damage before.
     frame.changed = damage != 0 || !damage_listed_;
 
-    if (plane.type == SPA_DATA_DmaBuf) {
-      frame.dmabuf = dmabuf_of(buffer);
-      frame.stride = static_cast<int>(plane.chunk->stride);
-    } else if (plane.data != nullptr && plane.chunk->size > 0) {
-      frame.data = static_cast<const std::byte*>(plane.data) + plane.chunk->offset;
-      frame.stride = plane.chunk->stride > 0 ? plane.chunk->stride : width_ * kBytesPerPixel;
-    } else {
+    if (plane.data == nullptr || plane.chunk->size == 0) {
       return;
     }
 
+    frame.data = static_cast<const std::byte*>(plane.data) + plane.chunk->offset;
+    frame.stride = plane.chunk->stride > 0 ? plane.chunk->stride : width_ * kBytesPerPixel;
+
     on_frame_(frame);
-  }
-
-  DmaBuf dmabuf_of(const spa_buffer& buffer) const {
-    DmaBuf dmabuf{static_cast<int>(buffer.datas[0].fd), format_->drm, modifier_, {}, 0};
-    const auto planes = std::min<std::uint32_t>(buffer.n_datas, dmabuf.planes.size());
-
-    for (std::uint32_t i = 0; i < planes; ++i) {
-      const spa_data& plane = buffer.datas[i];
-
-      // FFmpeg imports one buffer object per frame; planes from another fd cannot follow.
-      if (static_cast<int>(plane.fd) != dmabuf.fd) {
-        throw std::runtime_error("DMA-BUF planes span several buffers");
-      }
-
-      dmabuf.planes[i] = {plane.chunk->offset, static_cast<std::uint32_t>(plane.chunk->stride)};
-    }
-
-    dmabuf.plane_count = static_cast<int>(planes);
-
-    return dmabuf;
   }
 
   // Destroyed in reverse: the PipeWire loop stops before the callback state goes away,
   // and the portal session, which ends the stream, closes last.
   std::unique_ptr<portal::Session> session_;
   OnFrame on_frame_;
-  std::optional<Format> format_;
+  std::optional<PixelFormat> format_;
   int width_ = 0;
   int height_ = 0;
-  bool dmabuf_ = false;
   bool damage_listed_ = false;
-  std::uint64_t modifier_ = 0;
   PipeWireStream pipewire_;
 };
 
 }  // namespace
 
-std::unique_ptr<Capture> capture_screen(int fps, bool gpu_frames, OnFrame on_frame) {
-  return std::make_unique<ScreenCapture>(fps, gpu_frames, std::move(on_frame));
+std::unique_ptr<Capture> capture_screen(int fps, bool /*gpu_frames*/, OnFrame on_frame) {
+  return std::make_unique<ScreenCapture>(fps, std::move(on_frame));
 }
 
 }  // namespace stream_lan::platform
