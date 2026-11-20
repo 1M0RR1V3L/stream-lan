@@ -68,8 +68,8 @@ describe(encodingFor, () => {
 
   it("budgets the preset's box before the capture reports its size", () => {
     expect(
-      encodingFor({}, { frameRate: 30, resolution: 1440 }, SCREEN).maxBitrate
-    ).toBe(7_111_111);
+      encodingFor({}, { frameRate: 30, resolution: 144 }, SCREEN).maxBitrate
+    ).toBe(71_111);
   });
 
   it("budgets Source for the whole screen while the reading still lags at 720p", () => {

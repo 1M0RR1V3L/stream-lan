@@ -1,6 +1,7 @@
 import type { ShareMode } from "./capture.ts";
 
-export const RESOLUTIONS = [720, 1080, 1440, "source"] as const;
+// YouTube's ladder up to 1080p; Source covers anything larger.
+export const RESOLUTIONS = [144, 240, 360, 480, 720, 1080, "source"] as const;
 
 export const FRAME_RATES = [15, 30, 60] as const;
 
