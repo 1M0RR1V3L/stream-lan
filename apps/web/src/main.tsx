@@ -9,6 +9,11 @@ import "./styles.css";
 
 followSystemTheme();
 
+// Dev-only element picker that copies component context for coding agents.
+if (import.meta.env.DEV) {
+  void import("react-grab");
+}
+
 const router = createRouter({
   routeTree,
   defaultPreload: "intent",
