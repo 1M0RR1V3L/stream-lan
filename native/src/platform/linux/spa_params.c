@@ -13,7 +13,8 @@ const struct spa_pod* stream_lan_video_format(struct spa_pod_builder* builder, u
   struct spa_rectangle max_size = SPA_RECTANGLE(8192, 8192);
   struct spa_fraction rate = SPA_FRACTION(fps, 1);
   struct spa_fraction min_rate = SPA_FRACTION(0, 1);
-  struct spa_fraction max_rate = SPA_FRACTION(360, 1);
+  // Capped at the stream rate: a 120 Hz monitor would otherwise double frames and bitrate.
+  struct spa_fraction max_rate = SPA_FRACTION(fps, 1);
 
   // Packed 32-bit RGB in shared memory: what every portal offers without DMA-BUF modifiers.
   return spa_pod_builder_add_object(
@@ -33,7 +34,8 @@ const struct spa_pod* stream_lan_video_format_dmabuf(struct spa_pod_builder* bui
   struct spa_rectangle max_size = SPA_RECTANGLE(8192, 8192);
   struct spa_fraction rate = SPA_FRACTION(fps, 1);
   struct spa_fraction min_rate = SPA_FRACTION(0, 1);
-  struct spa_fraction max_rate = SPA_FRACTION(360, 1);
+  // Capped at the stream rate: a 120 Hz monitor would otherwise double frames and bitrate.
+  struct spa_fraction max_rate = SPA_FRACTION(fps, 1);
   struct spa_pod_frame frame;
 
   spa_pod_builder_push_object(builder, &frame, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
@@ -51,8 +53,8 @@ const struct spa_pod* stream_lan_video_format_dmabuf(struct spa_pod_builder* bui
 }
 
 const struct spa_pod* stream_lan_video_buffers(struct spa_pod_builder* builder, int dmabuf) {
-  const int types =
-      dmabuf ? (1 << SPA_DATA_DmaBuf) : ((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd));
+  const int types = dmabuf ? ((1 << SPA_DATA_DmaBuf) | (1 << SPA_DATA_MemPtr))
+                           : ((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd));
 
   return spa_pod_builder_add_object(builder, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
                                     SPA_PARAM_BUFFERS_dataType, SPA_POD_Int(types));
