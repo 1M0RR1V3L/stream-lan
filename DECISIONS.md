@@ -258,15 +258,28 @@ Decidido em 2026-11-20. Substitui o desenho anterior em Rust (`str0m`/`webrtc-rs
 Cada camada roda de ponta a ponta antes da próxima começar.
 
 1. **Feito:** o host entra numa sala do servidor Fastify atual e transmite os samples pré-codificados da libdatachannel (H.264 + Opus) para o viewer no navegador. Valida a sinalização, o WebRTC e o empacotamento, ainda sem captura.
-2. **Feito no Linux:** captura pelo portal XDG + PipeWire, áudio do monitor do PipeWire em Opus, e encode H.264 por hardware via FFmpeg (NVENC ou VA-API), com keyframe no PLI do viewer e a cada viewer novo. No Windows falta a captura (Windows Graphics Capture e loopback do WASAPI). Os encoders do Windows (NVENC, AMF, Quick Sync, Media Foundation) já estão ligados e rodam com `--source test`.
+2. **Feito no Linux, escrito no Windows:** captura de tela e áudio do sistema, encode H.264 por hardware via FFmpeg, com keyframe no PLI do viewer e a cada viewer novo.
+   - Linux: portal XDG + PipeWire (ou KMS com `--source direct`), áudio do monitor do PipeWire em Opus. O DMA-BUF da captura vira superfície VA, o processador de vídeo da GPU converte para NV12 e o `h264_vaapi` codifica, sem cópia pela CPU. Sem DMA-BUF, cai para memória compartilhada e swscale.
+   - Windows: DXGI Desktop Duplication, loopback do WASAPI e conversão no `ID3D11VideoProcessor` para a textura que o NVENC ou o AMF leem. Quick Sync e Media Foundation recebem NV12 da memória. Ainda não compilado: falta uma máquina Windows. O ponteiro do mouse não aparece, porque o Desktop Duplication o entrega à parte.
 3. Viewer nativo recebendo H.264: jitter buffer curto, pedido de NACK, decode por hardware (D3D11VA, VA-API) e sincronia de áudio e vídeo.
 4. Sinalização e SPA embutidas no host (`rtc::WebSocketServer`), sem Node e sem Caddy.
 5. H.265/AV1 só para o viewer nativo. Cada codec diferente na sala custa um encode a mais no host.
 
+### Otimizações da captura e do encode
+
+Comparadas com o Sunshine, em 2026-11-20.
+
+| Item | Como ficou |
+| :--- | :--- |
+| Quadro sem mudança | A captura marca o quadro sem dano (metadado de dano do PipeWire, `LastPresentTime` do DXGI) e o host não codifica. Se um viewer pede keyframe com a tela parada, o host recodifica o último quadro |
+| SEI | Desligado no VA-API (`sei=0`): nenhum navegador lê |
+| Prioridade | As threads de captura e áudio pedem nice -10 ao rtkit no Linux, e MMCSS "Capture" no Windows |
+| Fatias | `--slices N` divide o quadro para o encoder paralelizar |
+| DSCP | A libdatachannel já marca o áudio como EF e o vídeo como AF42 |
+
 ### Em aberto
 
-- **Captura por SO.** Windows: DXGI Desktop Duplication ou Windows Graphics Capture. Linux: portal XDG + PipeWire no Wayland, X11 como fallback.
-- **Áudio do sistema.** Windows: loopback do WASAPI. Linux: monitor do PipeWire. Isso resolve no host nativo o problema de áudio do Linux da seção 7.
-- **Cópia zero.** Hoje a conversão RGB→NV12 roda na CPU (swscale em várias threads) e sobe para a GPU. Importar o DMA-BUF da captura e converter na GPU elimina as duas cópias.
+- **X11.** O Linux só captura no Wayland (portal) ou pelo KMS.
+- **Correção de erros.** A libdatachannel não traz FEC nem invalidação de referência, e o navegador só pede NACK e PLI. Uma perda custa uma retransmissão ou um keyframe.
 - **Adaptação de bitrate.** A libdatachannel traz `rembhandler`, mas não traz estimativa de banda por TWCC. Sem ela, a qualidade não se ajusta quando a rede oscila.
 - **Contrato da sinalização em C++.** Hoje ele é Valibot, em `web/packages/shared`, e o espelho em C++ fica em `native/src/signaling/messages.cpp`. As duas cópias não podem divergir: gerar um JSON Schema a partir do Valibot, ou manter uma suíte de mensagens de exemplo que os dois lados validam.
