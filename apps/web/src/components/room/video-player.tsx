@@ -13,8 +13,11 @@ const Controls = (props: {
   player: Player;
   state: PlayerState;
   frame: RefObject<HTMLDivElement | null>;
+  statsButton: RefObject<HTMLButtonElement | null>;
+  statsOpen: boolean;
+  onStatsToggle: () => void;
 }) => {
-  const { player, state } = props;
+  const { player, state, statsButton, statsOpen } = props;
 
   return (
     <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/60 p-2 text-white">
@@ -39,9 +42,17 @@ const Controls = (props: {
           player.setVolume(event.currentTarget.valueAsNumber);
         }}
       />
-      <span className="ml-auto text-[11px] text-white/60">
-        Press S for stats
-      </span>
+      <Button
+        className="ml-auto text-white/60"
+        size="xs"
+        variant="ghost"
+        aria-keyshortcuts="S"
+        ref={statsButton}
+        aria-pressed={statsOpen}
+        onClick={props.onStatsToggle}
+      >
+        Stats for nerds (S)
+      </Button>
       {document.pictureInPictureEnabled ? (
         <Button
           size="icon"
@@ -78,7 +89,15 @@ const VideoPlayer = (props: {
   const [player, state] = usePlayer(props.stream);
   const { attach } = player;
   const frame = useRef<HTMLDivElement>(null);
-  const stats = useStats(props.connection, useKeyToggle("s"));
+  const [statsOpen, handleStatsToggle] = useKeyToggle("s");
+  const stats = useStats(props.connection, statsOpen);
+  const statsButton = useRef<HTMLButtonElement>(null);
+
+  // The close button unmounts with the panel; hand focus back to the control that opens it.
+  const handleStatsClose = () => {
+    handleStatsToggle();
+    statsButton.current?.focus();
+  };
 
   return (
     <div ref={frame} className="relative aspect-video bg-black">
@@ -105,8 +124,17 @@ const VideoPlayer = (props: {
           <Volume2 /> Click to unmute
         </Button>
       ) : null}
-      <Controls player={player} state={state} frame={frame} />
-      {stats === undefined ? null : <StatsOverlay stats={stats} />}
+      <Controls
+        player={player}
+        state={state}
+        frame={frame}
+        statsButton={statsButton}
+        statsOpen={statsOpen}
+        onStatsToggle={handleStatsToggle}
+      />
+      {stats === undefined ? null : (
+        <StatsOverlay view={stats} onClose={handleStatsClose} />
+      )}
     </div>
   );
 };

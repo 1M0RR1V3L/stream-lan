@@ -12,7 +12,7 @@ import type { PlayerState } from "./player.ts";
 import { SignalingClient } from "./signaling.ts";
 import type { SignalingState } from "./state.ts";
 import { statsReader } from "./stats.ts";
-import type { StatsSummary } from "./stats.ts";
+import type { StatsView } from "./stats.ts";
 import { ViewerWatch } from "./viewer-watch.ts";
 import type { WatchState } from "./viewer-watch.ts";
 
@@ -79,7 +79,7 @@ export function usePlayer(
 }
 
 /** Flips on each press of `key`, except while the person is typing in a field. */
-export function useKeyToggle(key: string): boolean {
+export function useKeyToggle(key: string): [boolean, () => void] {
   const [on, setOn] = useState(false);
 
   useEffect(() => {
@@ -102,38 +102,54 @@ export function useKeyToggle(key: string): boolean {
     };
   }, [key]);
 
-  return on;
+  return [
+    on,
+    () => {
+      setOn((value) => !value);
+    },
+  ];
 }
 
 /** Polls `getStats()` once a second while `open`; nothing runs while it is closed. */
 export function useStats(
   connection: RTCPeerConnection | undefined,
   open: boolean
-): StatsSummary | undefined {
-  const [summary, setSummary] = useState<StatsSummary>();
+): StatsView | undefined {
+  // A fresh reader per open panel and connection, so reopening never shows old history.
+  const read = useMemo(
+    () =>
+      open && connection !== undefined ? statsReader(connection) : undefined,
+    [connection, open]
+  );
+
+  const [latest, setLatest] = useState<{ read: unknown; view: StatsView }>();
 
   useEffect(() => {
-    const read = connection === undefined ? undefined : statsReader(connection);
-
     const poll = async () => {
       if (read !== undefined) {
-        setSummary(await read());
+        setLatest({ read, view: await read() });
       }
     };
 
-    const timer = open
-      ? setInterval(() => {
-          // A closed connection rejects; the next stream brings a new one.
-          poll().catch(() => {
-            clearInterval(timer);
-          });
-        }, STATS_REFRESH_MS)
-      : undefined;
+    // A closed connection rejects; the next stream brings a new one.
+    const timer =
+      read === undefined
+        ? undefined
+        : setInterval(() => {
+            poll().catch(() => {
+              clearInterval(timer);
+            });
+          }, STATS_REFRESH_MS);
+
+    poll().catch(() => {
+      clearInterval(timer);
+    });
 
     return () => {
       clearInterval(timer);
     };
-  }, [connection, open]);
+  }, [read]);
 
-  return open ? summary : undefined;
+  // A reading from a reader that is gone is stale, even if it lands after cleanup.
+  return latest?.read === read ? latest?.view : undefined;
 }
