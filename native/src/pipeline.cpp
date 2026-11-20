@@ -21,12 +21,15 @@ constexpr int kProbeWidth = 1280;
 constexpr int kProbeHeight = 720;
 // A screen that sent nothing for this long is static; a waiting viewer gets the last frame.
 constexpr auto kStaticAfter = std::chrono::milliseconds(100);
-constexpr auto kRefreshCheck = std::chrono::milliseconds(25);
+constexpr auto kRefreshCheck = std::chrono::milliseconds(5);
+// A frame this close to its turn counts as on time, so a 120 Hz source feeding a 60 fps
+// stream keeps every other frame instead of slipping to every third.
+constexpr double kEarlyFraction = 0.25;
 
 }  // namespace
 
 VideoPipeline::VideoPipeline(Host& host, int fps, std::int64_t bitrate, int slices)
-    : host_(host), fps_(fps), bitrate_(bitrate), slices_(slices) {
+    : host_(host), fps_(fps), bitrate_(bitrate), slices_(slices), interval_(1.0 / fps) {
   // Opening once at startup turns "no encoder" into an error before anyone joins.
   encoder_ = std::make_unique<media::VideoEncoder>(
       media::VideoSettings{kProbeWidth, kProbeHeight, fps_, bitrate_, slices_},
@@ -73,12 +76,23 @@ void VideoPipeline::on_frame(const platform::RawFrame& frame) {
               << '\n';
   }
 
-  const duration<double> at = frame.captured - host_.started();
   const auto started = steady_clock::now();
+
+  // Compositors deliver at the monitor's rate whatever the stream asked for; a frame
+  // ahead of the stream rate only replaces the picture the refresh thread may send.
+  if (started < next_due_ - interval_ * kEarlyFraction && !host_.keyframe_pending()) {
+    encoder_->update(frame);
+    pending_ = true;
+    return;
+  }
+
+  const duration<double> at = frame.captured - host_.started();
   const bool keyframe = host_.take_keyframe_request();
   auto units = encoder_->encode(frame, static_cast<std::int64_t>(at.count() * kPtsClock), keyframe);
   const auto finished = steady_clock::now();
   last_encode_ = finished;
+  pending_ = false;
+  schedule(started);
   broadcast(std::move(units), at);
   ++frames_;
   encoding_ += finished - started;
@@ -89,15 +103,18 @@ void VideoPipeline::refresh(const std::stop_token& stop) {
   while (!stop.stop_requested()) {
     std::this_thread::sleep_for(kRefreshCheck);
 
-    if (!host_.has_viewers() || !host_.keyframe_pending()) {
+    if (!host_.has_viewers()) {
       continue;
     }
 
     const std::lock_guard lock(mutex_);
     const auto now = steady_clock::now();
+    // A waiting keyframe goes out once the capture has gone quiet; a held-back picture
+    // goes out once its turn in the stream rate has come.
+    const bool keyframe = host_.keyframe_pending() && now - last_encode_ >= kStaticAfter;
+    const bool held = pending_ && now >= next_due_;
 
-    // Capture still flowing: the next frame carries the keyframe.
-    if (now - last_encode_ < kStaticAfter) {
+    if (!keyframe && !held) {
       continue;
     }
 
@@ -107,9 +124,22 @@ void VideoPipeline::refresh(const std::stop_token& stop) {
                                  host_.take_keyframe_request()),
                 at);
       last_encode_ = now;
+      pending_ = false;
+      schedule(now);
     } catch (const std::exception& error) {
       std::cerr << "keyframe refresh failed: " << error.what() << '\n';
     }
+  }
+}
+
+void VideoPipeline::schedule(steady_clock::time_point now) {
+  const auto interval = std::chrono::duration_cast<steady_clock::duration>(interval_);
+  // Deadlines, not gaps, so the rate averages out to the stream rate; a long pause does
+  // not earn a burst afterwards.
+  next_due_ += interval;
+
+  if (next_due_ < now) {
+    next_due_ = now + interval;
   }
 }
 

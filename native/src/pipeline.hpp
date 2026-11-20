@@ -34,16 +34,22 @@ class VideoPipeline {
   void refresh(const std::stop_token& stop);
   void broadcast(std::vector<media::Bytes> units, std::chrono::duration<double> at);
   void report(std::chrono::steady_clock::time_point now);
+  void schedule(std::chrono::steady_clock::time_point now);
 
   Host& host_;
   int fps_;
   std::int64_t bitrate_;
   int slices_;
+  std::chrono::duration<double> interval_;
   bool gpu_frames_ = false;
   // The capture thread and the refresh thread both drive the encoder.
   std::mutex mutex_;
   std::unique_ptr<media::VideoEncoder> encoder_;
   std::chrono::steady_clock::time_point last_encode_{};
+  // When the next frame is due at the stream rate.
+  std::chrono::steady_clock::time_point next_due_{};
+  // A newer picture than the last one encoded is waiting in the encoder (`update`).
+  bool pending_ = false;
   std::chrono::steady_clock::time_point window_start_ = std::chrono::steady_clock::now();
   int frames_ = 0;
   std::int64_t bytes_ = 0;

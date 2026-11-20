@@ -46,6 +46,9 @@ class VideoEncoder {
 
   // Returns the Annex B access units the encoder produced for this frame, often one.
   std::vector<Bytes> encode(const platform::RawFrame& frame, std::int64_t pts_90khz, bool keyframe);
+  // Takes the frame in as the last one without encoding it, for a frame that came too
+  // soon: `repeat` encodes it later if nothing newer arrives.
+  void update(const platform::RawFrame& frame);
   // Encodes the last frame again: a static screen sends nothing, but a new viewer still
   // needs a keyframe of it.
   std::vector<Bytes> repeat(std::int64_t pts_90khz, bool keyframe);

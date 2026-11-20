@@ -271,6 +271,12 @@ void VideoEncoder::convert_on_cpu(const platform::RawFrame& frame) {
 
 std::vector<Bytes> VideoEncoder::encode(const platform::RawFrame& frame, std::int64_t pts_90khz,
                                         bool keyframe) {
+  update(frame);
+
+  return send(last_, pts_90khz, keyframe);
+}
+
+void VideoEncoder::update(const platform::RawFrame& frame) {
   const bool on_gpu = frame.data == nullptr;
 
   if (on_gpu) {
@@ -306,8 +312,6 @@ std::vector<Bytes> VideoEncoder::encode(const platform::RawFrame& frame, std::in
 
   av_frame_unref(last_);
   check(av_frame_ref(last_, input), "keep frame");
-
-  return send(input, pts_90khz, keyframe);
 }
 
 std::vector<Bytes> VideoEncoder::repeat(std::int64_t pts_90khz, bool keyframe) {
