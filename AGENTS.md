@@ -53,7 +53,7 @@ before proposing changes.
 - TypeScript stays erasable (`erasableSyntaxOnly`): the server runs from `src/` with
   `tsx watch` in dev.
 - Comments say why, never what. Artifacts are American English: code, comments, commits,
-  and UI strings. `DECISIONS.md` and `README.md` stay in Portuguese.
+  and UI strings. `DECISIONS.md` and the root `README.md` stay in Portuguese.
 - In `native/`, only `src/platform/<os>/` may touch OS APIs, behind
   `src/platform/platform.hpp`; no platform `#ifdef` elsewhere. Warnings fail the build.
   Format with `native/.clang-format`. Sunshine is GPL-3.0: read it for design, never copy
