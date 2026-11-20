@@ -97,6 +97,19 @@ Effects Room::from_host(std::string_view raw) {
   return effects;
 }
 
+Effects Room::set_stream_state(bool sharing) {
+  Effects effects;
+
+  if (sharing_ == sharing) {
+    return effects;
+  }
+
+  sharing_ = sharing;
+  to_viewers(stream_state(sharing_), "", effects);
+
+  return effects;
+}
+
 void Room::hello(ConnectionId from, const Hello& hello, Effects& effects) {
   // A socket that switches identity must not leave the old one behind in the room.
   if (const auto it = connections_.find(from);
@@ -225,7 +238,7 @@ std::string Room::room_state() const {
               {"id", setup_.room_id},
               {"inviteCode", setup_.invite_code},
               {"maxViewers", setup_.max_viewers},
-              {"streamState", "sharing"},
+              {"streamState", sharing_ ? "sharing" : "stopped"},
               {"viewers", viewers},
               {"visibility", "listed"}}
       .dump();

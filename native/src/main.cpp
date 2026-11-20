@@ -1,8 +1,10 @@
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <csignal>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -124,26 +126,113 @@ std::unique_ptr<stream_lan::platform::Capture> open_screen(const Arguments& argu
   return platform::capture_screen(arguments.fps, gpu_frames, on_frame);
 }
 
+std::string describe_source(const Arguments& arguments, const stream_lan::VideoPipeline& video) {
+  std::string label = "Screen or window";
+
+  if (arguments.source == "test") {
+    label = "Test pattern";
+  } else if (arguments.source == "test-gpu") {
+    label = "GPU test pattern";
+  } else if (arguments.source == "direct") {
+    label = "Primary display (direct)";
+  }
+
+  const int width = video.source_width();
+  const int height = video.source_height();
+
+  if (width > 0 && height > 0) {
+    label += " (" + std::to_string(width) + "x" + std::to_string(height) + ")";
+  }
+
+  return label;
+}
+
+struct SourceCommandLoop {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool pending = false;
+  bool switching = false;
+  std::string error;
+
+  void request_switch() {
+    {
+      const std::lock_guard lock(mutex);
+      if (pending || switching) {
+        return;
+      }
+      pending = true;
+      switching = true;
+      error.clear();
+    }
+    cv.notify_one();
+  }
+
+  stream_lan::server::SourceStatus status(std::string description) {
+    const std::lock_guard lock(mutex);
+    return {std::move(description), switching, error};
+  }
+};
+
 // Serves the room itself: viewers open this machine's address in a browser.
-int serve(stream_lan::Host& host, const Arguments& arguments,
+int serve(stream_lan::Host& host, stream_lan::VideoPipeline& video, const Arguments& arguments,
           const stream_lan::signaling::Profile& profile) {
   using stream_lan::random_id;
+  auto screen = open_screen(arguments, video);
   const std::string code = random_id("", stream_lan::kInviteAlphabet, kInviteLength);
+  const std::string control_token = random_id("", stream_lan::kIdAlphabet, kIdLength);
+  SourceCommandLoop source_loop;
+
   stream_lan::server::WebServer server(
       arguments.port,
       {random_id("room_", stream_lan::kIdAlphabet, kIdLength), code,
        random_id("peer_", stream_lan::kIdAlphabet, kIdLength), profile, kMaxViewers},
-      host);
+      host,
+      {control_token, [&source_loop] { source_loop.request_switch(); },
+       [&source_loop, &arguments, &video] {
+         return source_loop.status(describe_source(arguments, video));
+       }});
   host.attach([&server](const std::string& frame) { server.from_host(frame); });
 
   std::cout << "room ready, invite code: " << code.substr(0, 4) << '-' << code.substr(4)
             << "\nviewers open http://<this machine's address>:" << arguments.port << "/r/" << code
-            << " (here: http://localhost:" << arguments.port << "/r/" << code << ")\n";
+            << " (here: http://localhost:" << arguments.port << "/r/" << code << ")\n"
+            << "control panel: http://localhost:" << arguments.port
+            << "/control?token=" << control_token << '\n';
 
   while (stop_requested == 0) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    bool do_switch = false;
+    {
+      std::unique_lock lock(source_loop.mutex);
+      // Wakes periodically so SIGINT/SIGTERM is seen without touching a mutex in the handler.
+      source_loop.cv.wait_for(lock, std::chrono::milliseconds(100),
+                              [&source_loop] { return source_loop.pending; });
+      if (stop_requested != 0) {
+        break;
+      }
+      if (source_loop.pending) {
+        source_loop.pending = false;
+        do_switch = true;
+      }
+    }
+
+    if (do_switch) {
+      std::string next_error;
+      try {
+        auto next = open_screen(arguments, video);
+        screen = std::move(next);
+        host.request_keyframe();
+      } catch (const std::exception& error) {
+        next_error = error.what();
+        std::cerr << "source switch failed: " << next_error << '\n';
+      }
+
+      const std::lock_guard lock(source_loop.mutex);
+      source_loop.switching = false;
+      source_loop.error = std::move(next_error);
+    }
   }
 
+  screen.reset();
   // The links send through the server, so they go first.
   host.close_all();
   host.attach(nullptr);
@@ -185,11 +274,13 @@ int main(int argc, char** argv) try {
     }
   }
 
+  if (arguments.server.empty()) {
+    return serve(host, video, arguments, profile);
+  }
+
   const auto screen = open_screen(arguments, video);
 
-  return arguments.server.empty()
-             ? serve(host, arguments, profile)
-             : stream_lan::run_remote(host, arguments.server, profile, stop_requested);
+  return stream_lan::run_remote(host, arguments.server, profile, stop_requested);
 } catch (const std::exception& error) {
   std::cerr << "stream-lan-host: " << error.what() << '\n';
   return 1;

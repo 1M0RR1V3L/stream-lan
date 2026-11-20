@@ -53,8 +53,11 @@ void VideoPipeline::on_frame(const platform::RawFrame& frame) {
     raised = true;
   }
 
-  // Nobody watching: skip the GPU work, and the next viewer gets a fresh IDR anyway.
-  if (!host_.has_viewers()) {
+  source_width_.store(frame.width, std::memory_order_relaxed);
+  source_height_.store(frame.height, std::memory_order_relaxed);
+
+  // Nobody watching or stream paused: skip the GPU work, and resume or next viewer gets an IDR.
+  if (!host_.has_viewers() || host_.paused()) {
     return;
   }
 
@@ -103,7 +106,7 @@ void VideoPipeline::refresh(const std::stop_token& stop) {
   while (!stop.stop_requested()) {
     std::this_thread::sleep_for(kRefreshCheck);
 
-    if (!host_.has_viewers()) {
+    if (!host_.has_viewers() || host_.paused()) {
       continue;
     }
 
@@ -111,7 +114,8 @@ void VideoPipeline::refresh(const std::stop_token& stop) {
     const auto now = steady_clock::now();
     // A waiting keyframe goes out once the capture has gone quiet; a held-back picture
     // goes out once its turn in the stream rate has come.
-    const bool keyframe = host_.keyframe_pending() && now - last_encode_ >= kStaticAfter;
+    const bool keyframe = host_.keyframe_pending() && last_encode_ != steady_clock::time_point{} &&
+                          now - last_encode_ >= kStaticAfter;
     const bool held = pending_ && now >= next_due_;
 
     if (!keyframe && !held) {

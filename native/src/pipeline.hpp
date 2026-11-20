@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,8 @@ class VideoPipeline {
 
   // Whether the capture may hand over GPU frames instead of CPU pixels.
   bool reads_gpu_frames() const { return gpu_frames_; }
+  int source_width() const { return source_width_.load(std::memory_order_relaxed); }
+  int source_height() const { return source_height_.load(std::memory_order_relaxed); }
   void on_frame(const platform::RawFrame& frame);
 
  private:
@@ -42,6 +45,8 @@ class VideoPipeline {
   int slices_;
   std::chrono::duration<double> interval_;
   bool gpu_frames_ = false;
+  std::atomic<int> source_width_{0};
+  std::atomic<int> source_height_{0};
   // The capture thread and the refresh thread both drive the encoder.
   std::mutex mutex_;
   std::unique_ptr<media::VideoEncoder> encoder_;

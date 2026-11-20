@@ -41,6 +41,12 @@ class Room {
   Effects closed(ConnectionId connection);
   // A frame the host sends as if it were a client; only signals to viewers go anywhere.
   Effects from_host(std::string_view raw);
+  // Broadcasts the updated stream state to every viewer when it changes.
+  Effects set_stream_state(bool sharing);
+
+  bool sharing() const { return sharing_; }
+  std::size_t viewer_count() const { return viewers_.size(); }
+  std::size_t max_viewers() const { return setup_.max_viewers; }
 
  private:
   struct Session {
@@ -69,6 +75,7 @@ class Room {
   std::map<std::string, std::string> peer_ids_;
   // clientIds in join order, the order the room state lists them.
   std::vector<std::string> viewers_;
+  bool sharing_ = true;
 };
 
 }  // namespace stream_lan::signaling

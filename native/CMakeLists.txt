@@ -96,7 +96,7 @@ endfunction()
 # Pure code with no network or OS calls, shared by the host and the tests.
 add_library(stream-lan-core STATIC
   src/signaling/messages.cpp src/signaling/room.cpp src/media/h264.cpp
-  src/media/test_pattern.cpp)
+  src/media/test_pattern.cpp src/server/control_auth.cpp)
 target_include_directories(stream-lan-core PUBLIC src)
 target_link_libraries(stream-lan-core PUBLIC nlohmann_json::nlohmann_json)
 stream_lan_warnings(stream-lan-core)

@@ -33,13 +33,29 @@ bool Host::has_viewers() {
   return !viewers_.empty();
 }
 
+void Host::set_paused(bool paused) {
+  paused_ = paused;
+
+  if (!paused) {
+    request_keyframe();
+  }
+}
+
 void Host::broadcast_video(const media::VideoFrame& frame, std::chrono::duration<double> at) {
+  if (paused_) {
+    return;
+  }
+
   for (const auto& link : viewers()) {
     link->send_video(frame, at);
   }
 }
 
 void Host::broadcast_audio(const media::Bytes& packet, std::chrono::duration<double> at) {
+  if (paused_) {
+    return;
+  }
+
   for (const auto& link : viewers()) {
     link->send_audio(packet, at);
   }
