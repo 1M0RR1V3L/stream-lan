@@ -30,6 +30,34 @@ mise exec -- caddy run                                # SPA e /ws em :3000
 
 O host abre `http://localhost:3000`; os espectadores abrem `http://<IP_DO_HOST>:3000`. Por que não há HTTPS na Fase 1: [DECISIONS.md](DECISIONS.md#9-infraestrutura).
 
+## Firewall no Windows (só o host)
+
+Quem assiste não configura nada: o navegador dele abre todas as conexões, e o Windows deixa as respostas voltarem. Só a máquina de quem transmite precisa liberar duas entradas. Se o amigo recebe *timeout* ao abrir o link, é isto.
+
+| Entrada | Porta | Por quê |
+| :--- | :--- | :--- |
+| TCP | `5173` (`pnpm dev`) e `3000` (Caddy) | A página e o `/ws`. O servidor de sinalização (`3001`) só escuta em `127.0.0.1` e não precisa de regra |
+| UDP do navegador | aleatória | Vídeo e áudio do WebRTC saem do navegador do host, por portas que mudam a cada conexão |
+
+No PowerShell **como administrador**:
+
+```powershell
+New-NetFirewallRule -DisplayName "stream-lan (página)" -Direction Inbound -Protocol TCP -LocalPort 5173,3000 -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName "stream-lan (WebRTC, Chrome)" -Direction Inbound -Program "C:\Program Files\Google\Chrome\Application\chrome.exe" -Protocol UDP -Action Allow -Profile Private
+```
+
+As regras valem para o perfil **Private**, então a rede usada (Wi-Fi, Ethernet, ZeroTier) precisa estar nele:
+
+```powershell
+Get-NetConnectionProfile                                              # mostra o perfil de cada rede
+Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
+```
+
+- **Mude o perfil e crie as regras juntos.** As regras que o Windows cria sozinho (o aviso "Permitir acesso" do Node) costumam valer só para o perfil em que a rede estava. Trocar a rede de Public para Private sem as regras acima bloqueia quem antes entrava.
+- **Outro navegador:** troque o `-Program` pelo caminho do executável (Edge: `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`).
+- **A regra TCP é por porta, não por programa,** porque o Node que roda o Vite e o Caddy vêm de caminhos diferentes conforme a instalação.
+- **Desfazer:** `Remove-NetFirewallRule -DisplayName "stream-lan*"`.
+
 ## Documentação
 
 | Documento | Conteúdo |
