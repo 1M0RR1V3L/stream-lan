@@ -34,3 +34,17 @@ export async function copyText(text: string): Promise<boolean> {
     return legacyCopy(text);
   }
 }
+
+/** Resolves to the clipboard text, or "" when the browser cannot or will not share it. */
+export async function pasteText(): Promise<string> {
+  // Unlike copying, reading has no legacy fallback outside a secure context.
+  if (!window.isSecureContext) {
+    return "";
+  }
+
+  try {
+    return await navigator.clipboard.readText();
+  } catch {
+    return "";
+  }
+}

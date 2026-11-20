@@ -1,9 +1,10 @@
 import { useId } from "react";
 
 import { broadcast } from "@/realtime/hooks";
-import type { BroadcastState } from "@/realtime/host-broadcast";
 import { FRAME_RATES, RESOLUTIONS } from "@/realtime/media/tuning";
 import type { Quality } from "@/realtime/media/tuning";
+
+const SELECT = "border-input bg-background h-8 border px-2 text-xs";
 
 function resolutionLabel(resolution: Quality["resolution"]): string {
   return resolution === "source" ? "Source" : `${resolution}p`;
@@ -19,36 +20,19 @@ function parseFrameRate(value: string): Quality["frameRate"] {
   return FRAME_RATES.find((frameRate) => String(frameRate) === value) ?? 60;
 }
 
-const CaptureSize = (props: { captured: MediaTrackSettings | undefined }) => {
-  const { width, height, frameRate } = props.captured ?? {};
-
-  if (width === undefined || height === undefined) {
-    return null;
-  }
-
-  // Compared with the viewer's stats, this tells a small capture from an encoder that backed off.
-  return (
-    <p className="text-muted-foreground text-xs">
-      Capturing {width}×{height}
-      {frameRate === undefined ? "" : ` at up to ${Math.round(frameRate)} FPS`}
-    </p>
-  );
-};
-
 /** Resolution and frame-rate ceilings; changing them while live needs no new picker. */
-const QualityPicker = (props: { state: BroadcastState }) => {
+const QualityPicker = (props: { quality: Quality }) => {
   const resolutionId = useId();
   const frameRateId = useId();
-  const { quality } = props.state;
+  const { quality } = props;
 
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
-        <span className="text-sm font-semibold">Quality</span>
+    <div className="grid grid-cols-2 gap-3">
+      <div className="flex flex-col gap-1.5">
         <label htmlFor={resolutionId}>Resolution</label>
         <select
           id={resolutionId}
-          className="border p-1"
+          className={SELECT}
           value={String(quality.resolution)}
           onChange={(event) => {
             broadcast.setQuality({
@@ -63,10 +47,12 @@ const QualityPicker = (props: { state: BroadcastState }) => {
             </option>
           ))}
         </select>
+      </div>
+      <div className="flex flex-col gap-1.5">
         <label htmlFor={frameRateId}>Frame rate</label>
         <select
           id={frameRateId}
-          className="border p-1"
+          className={SELECT}
           value={String(quality.frameRate)}
           onChange={(event) => {
             broadcast.setQuality({
@@ -82,9 +68,6 @@ const QualityPicker = (props: { state: BroadcastState }) => {
           ))}
         </select>
       </div>
-      {props.state.phase === "sharing" ? (
-        <CaptureSize captured={props.state.captured} />
-      ) : null}
     </div>
   );
 };

@@ -9,14 +9,40 @@ import { formText } from "@/lib/form";
 import { addressLabel, pickAddress } from "@/lib/host-addresses";
 import { shareLink } from "@/lib/share-link";
 
-type CopyResult = "copied" | "failed" | "idle";
+interface CopyState {
+  at: number;
+  result: "copied" | "failed" | "idle";
+}
+
+const COPY_DEBOUNCE_MS = 300;
+
+const FLASHES = {
+  copied: { label: "Copied", tone: "bg-emerald-700" },
+  failed: { label: "Failed", tone: "bg-red-700" },
+} as const;
+
+const IDLE: CopyState = { at: -COPY_DEBOUNCE_MS, result: "idle" };
+
+// Leading edge, not trailing: the clipboard needs the click's user activation, so the
+// copy cannot wait for the clicks to stop.
+async function copyOnce(
+  previous: CopyState,
+  form: FormData
+): Promise<CopyState> {
+  const at = performance.now();
+
+  if (at - previous.at < COPY_DEBOUNCE_MS) {
+    return previous;
+  }
+
+  const copied = await copyText(formText(form, "link"));
+
+  return { at, result: copied ? "copied" : "failed" };
+}
 
 const CopyLink = (props: { link: string }) => {
-  const [result, copy] = useActionState(
-    async (_previous: CopyResult, form: FormData): Promise<CopyResult> =>
-      (await copyText(formText(form, "link"))) ? "copied" : "failed",
-    "idle"
-  );
+  const [{ at, result }, copy] = useActionState(copyOnce, IDLE);
+  const flash = result === "idle" ? undefined : FLASHES[result];
 
   return (
     <form action={copy} className="flex flex-col gap-1">
@@ -31,8 +57,33 @@ const CopyLink = (props: { link: string }) => {
             event.currentTarget.select();
           }}
         />
-        <Button type="submit" variant="outline">
-          {result === "copied" ? "Copied" : "Copy link"}
+        <Button
+          type="submit"
+          variant="outline"
+          aria-label="Copy link"
+          className="relative isolate"
+        >
+          {/* The flash fades back to "Copy" in CSS, since a timer would need banned state hooks.
+              Keyed by the copy time, so every copy restarts the fade. */}
+          <span key={at} aria-hidden className="grid">
+            <span
+              className={`col-start-1 row-start-1 ${flash ? "animate-in fade-in fill-mode-backwards delay-1000 ease-[cubic-bezier(0.23,1,0.32,1)]" : ""}`}
+            >
+              Copy
+            </span>
+            {flash ? (
+              <>
+                {/* A sibling of the label, not its pseudo-element: the fade's transform would
+                    shrink the backdrop to the label's box. */}
+                <span
+                  className={`animate-out fade-out fill-mode-forwards absolute -inset-px -z-10 delay-1000 ease-[cubic-bezier(0.23,1,0.32,1)] ${flash.tone}`}
+                />
+                <span className="animate-out fade-out fill-mode-forwards col-start-1 row-start-1 text-white delay-1000 ease-[cubic-bezier(0.23,1,0.32,1)]">
+                  {flash.label}
+                </span>
+              </>
+            ) : null}
+          </span>
         </Button>
       </div>
       {result === "failed" ? (
@@ -54,7 +105,7 @@ const InviteLink = (props: { path: string }) => {
   const link = shareLink(props.path, location.href, picked?.address ?? "");
 
   return (
-    <div className="flex max-w-md flex-col gap-2">
+    <div className="flex flex-col gap-2">
       {addresses.length > 1 ? (
         <div className="flex items-center gap-2">
           <Label htmlFor={selectId} className="shrink-0 text-xs">

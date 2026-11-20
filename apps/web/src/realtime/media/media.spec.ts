@@ -34,52 +34,17 @@ describe(h264First, () => {
 });
 
 describe(encodingFor, () => {
-  const SCREEN = 1920 * 1200;
+  it("gives a low preset the same bitrate room as Source, so only the network limits it", () => {
+    const low = encodingFor({ frameRate: 30, resolution: 144 });
+    const source = encodingFor({ frameRate: 60, resolution: "source" });
 
-  it("budgets 1080p60 at the 8 Mbps of DECISIONS.md section 6", () => {
-    expect(
-      encodingFor(
-        { height: 1080, width: 1920 },
-        { frameRate: 60, resolution: 1080 },
-        SCREEN
-      )
-    ).toStrictEqual({ maxBitrate: 8_000_000, maxFramerate: 60 });
+    expect(low.maxBitrate).toBe(source.maxBitrate);
   });
 
-  it("gives a larger source more bits instead of the 1080p ceiling", () => {
-    const { maxBitrate } = encodingFor(
-      { height: 1600, width: 2560 },
-      { frameRate: 60, resolution: "source" },
-      SCREEN
+  it("caps frames at the host's pick", () => {
+    expect(encodingFor({ frameRate: 15, resolution: 720 }).maxFramerate).toBe(
+      15
     );
-
-    expect(maxBitrate).toBe(15_802_469);
-  });
-
-  it("caps frames and bits together at a lower frame rate", () => {
-    expect(
-      encodingFor(
-        { height: 720, width: 1280 },
-        { frameRate: 15, resolution: 720 },
-        SCREEN
-      )
-    ).toStrictEqual({ maxBitrate: 888_889, maxFramerate: 15 });
-  });
-
-  it("budgets the preset's box before the capture reports its size", () => {
-    expect(
-      encodingFor({}, { frameRate: 30, resolution: 1440 }, SCREEN).maxBitrate
-    ).toBe(7_111_111);
-  });
-
-  it("budgets Source for the whole screen while the reading still lags at 720p", () => {
-    expect(
-      encodingFor(
-        { height: 720, width: 1280 },
-        { frameRate: 60, resolution: "source" },
-        SCREEN
-      ).maxBitrate
-    ).toBe(8_888_889);
   });
 });
 

@@ -176,12 +176,10 @@ export class HostBroadcast {
   }
 
   #outgoing(): Outgoing {
-    const settings = this.#video?.getSettings() ?? {};
-
     return {
       audio: this.#audio,
       mode: this.#state.mode,
-      target: encodingFor(settings, this.#state.quality),
+      target: encodingFor(this.#state.quality),
       video: this.#video,
     };
   }
