@@ -1,0 +1,19 @@
+{
+	# The host network shares :2019 with any Caddy already running on this machine.
+	admin off
+	# Visitors open the page by IP, which sends no SNI, so every handshake gets this one
+	# certificate. On-demand certificates per IP would let any client mint one per name.
+	default_sni stream-lan
+}
+
+# Viewers can stay on HTTP; HTTPS is for whoever streams from another machine, since
+# sharing needs a secure page.
+http://:80 {
+	import routes
+}
+
+# Browsers warn once: the certificate is self-signed and names stream-lan, not the IP.
+https://:443, https://stream-lan {
+	tls internal
+	import routes
+}
