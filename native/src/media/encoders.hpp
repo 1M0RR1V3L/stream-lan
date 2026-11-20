@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -21,6 +22,9 @@ struct VideoSettings {
   int height;
   int fps;
   std::int64_t bitrate;
+  int slices = 1;
+  // A device the capture already owns (Windows D3D11), so frames need no copy between GPUs.
+  AVBufferRef* device = nullptr;
 };
 
 // Hardware H.264 through FFmpeg, tuned for latency: no B-frames, a short rate-control
@@ -36,14 +40,22 @@ class VideoEncoder {
   const std::string& name() const { return name_; }
   int width() const;
   int height() const;
+  // True when the encoder reads GPU surfaces, so capture can hand over GPU frames.
+  bool reads_gpu_frames() const;
+  bool uses_device(const AVBufferRef* device) const;
 
   // Returns the Annex B access units the encoder produced for this frame, often one.
   std::vector<Bytes> encode(const platform::RawFrame& frame, std::int64_t pts_90khz,
                             bool keyframe);
+  // Encodes the last frame again: a static screen sends nothing, but a new viewer still
+  // needs a keyframe of it.
+  std::vector<Bytes> repeat(std::int64_t pts_90khz, bool keyframe);
 
  private:
   bool open(const VideoSettings& settings, const platform::EncoderChoice& choice);
   void close();
+  void convert_on_cpu(const platform::RawFrame& frame);
+  std::vector<Bytes> send(AVFrame* input, std::int64_t pts_90khz, bool keyframe);
 
   AVCodecContext* context_ = nullptr;
   AVBufferRef* device_ = nullptr;
@@ -51,8 +63,10 @@ class VideoEncoder {
   AVFrame* surface_ = nullptr;
   AVFrame* source_ = nullptr;
   AVPacket* packet_ = nullptr;
+  AVFrame* last_ = nullptr;
   SwsContext* convert_ = nullptr;
   int convert_format_ = -1;
+  std::unique_ptr<platform::FrameImporter> importer_;
   std::string name_;
   std::int64_t last_pts_ = -1;
 };

@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <vector>
 #include <optional>
 #include <thread>
 
@@ -19,21 +21,35 @@ namespace stream_lan {
 class VideoPipeline {
  public:
   // Throws when this machine has no hardware H.264 encoder.
-  VideoPipeline(Host& host, int fps, std::int64_t bitrate);
+  VideoPipeline(Host& host, int fps, std::int64_t bitrate, int slices);
+  ~VideoPipeline();
+  VideoPipeline(const VideoPipeline&) = delete;
+  VideoPipeline& operator=(const VideoPipeline&) = delete;
 
+  // Whether the capture may hand over GPU frames instead of CPU pixels.
+  bool reads_gpu_frames() const { return gpu_frames_; }
   void on_frame(const platform::RawFrame& frame);
 
  private:
+  void refresh(const std::stop_token& stop);
+  void broadcast(std::vector<media::Bytes> units, std::chrono::duration<double> at);
   void report(std::chrono::steady_clock::time_point now);
 
   Host& host_;
   int fps_;
   std::int64_t bitrate_;
+  int slices_;
+  bool gpu_frames_ = false;
+  // The capture thread and the refresh thread both drive the encoder.
+  std::mutex mutex_;
   std::unique_ptr<media::VideoEncoder> encoder_;
+  std::chrono::steady_clock::time_point last_encode_{};
   std::chrono::steady_clock::time_point window_start_ = std::chrono::steady_clock::now();
   int frames_ = 0;
   std::int64_t bytes_ = 0;
   std::chrono::duration<double> encoding_{0};
+  int skipped_ = 0;
+  std::jthread refresher_;
 };
 
 // System audio in, Opus out. Timestamps count samples instead of reading the clock, so the

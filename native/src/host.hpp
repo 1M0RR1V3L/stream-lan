@@ -40,6 +40,7 @@ class Host {
   bool has_viewers();
   // True once per request: a viewer joined or a decoder lost the picture.
   bool take_keyframe_request() { return keyframe_requested_.exchange(false); }
+  bool keyframe_pending() const { return keyframe_requested_; }
   std::chrono::steady_clock::time_point started() const { return started_; }
   void broadcast_video(const media::VideoFrame& frame, std::chrono::duration<double> at);
   void broadcast_audio(const media::Bytes& packet, std::chrono::duration<double> at);

@@ -19,27 +19,55 @@ constexpr std::uint64_t kStereo = 2;
 constexpr auto kReportEvery = std::chrono::seconds(5);
 constexpr int kProbeWidth = 1280;
 constexpr int kProbeHeight = 720;
+// A screen that sent nothing for this long is static; a waiting viewer gets the last frame.
+constexpr auto kStaticAfter = std::chrono::milliseconds(100);
+constexpr auto kRefreshCheck = std::chrono::milliseconds(25);
 
 }  // namespace
 
-VideoPipeline::VideoPipeline(Host& host, int fps, std::int64_t bitrate)
-    : host_(host), fps_(fps), bitrate_(bitrate) {
+VideoPipeline::VideoPipeline(Host& host, int fps, std::int64_t bitrate, int slices)
+    : host_(host), fps_(fps), bitrate_(bitrate), slices_(slices) {
   // Opening once at startup turns "no encoder" into an error before anyone joins.
   encoder_ = std::make_unique<media::VideoEncoder>(
-      media::VideoSettings{kProbeWidth, kProbeHeight, fps_, bitrate_}, platform::h264_encoders());
-  std::cout << "video encoder: " << encoder_->name() << '\n';
+      media::VideoSettings{kProbeWidth, kProbeHeight, fps_, bitrate_, slices_},
+      platform::h264_encoders());
+  gpu_frames_ = encoder_->reads_gpu_frames();
+  std::cout << "video encoder: " << encoder_->name() << (gpu_frames_ ? " (GPU frames)" : "") << '\n';
+  refresher_ = std::jthread([this](const std::stop_token& stop) { refresh(stop); });
+}
+
+VideoPipeline::~VideoPipeline() {
+  refresher_.request_stop();
+  refresher_.join();
 }
 
 void VideoPipeline::on_frame(const platform::RawFrame& frame) {
+  thread_local bool raised = false;
+
+  if (!raised) {
+    platform::raise_thread_priority();
+    raised = true;
+  }
+
   // Nobody watching: skip the GPU work, and the next viewer gets a fresh IDR anyway.
   if (!host_.has_viewers()) {
     return;
   }
 
-  // A resized window or a new monitor changes the size; the encoder is sized once.
-  if (encoder_->width() != frame.width || encoder_->height() != frame.height) {
+  const std::lock_guard lock(mutex_);
+
+  // An unchanged screen costs nothing to skip, unless a viewer is waiting for a keyframe.
+  if (!frame.changed && !host_.keyframe_pending()) {
+    ++skipped_;
+    return;
+  }
+
+  // A resized window, a new monitor or a new capture device needs a new encoder.
+  if (encoder_->width() != frame.width || encoder_->height() != frame.height ||
+      !encoder_->uses_device(frame.device)) {
     encoder_ = std::make_unique<media::VideoEncoder>(
-        media::VideoSettings{frame.width, frame.height, fps_, bitrate_}, platform::h264_encoders());
+        media::VideoSettings{frame.width, frame.height, fps_, bitrate_, slices_, frame.device},
+        platform::h264_encoders());
     std::cout << "video encoder: " << encoder_->name() << ' ' << frame.width << 'x'
               << frame.height << '\n';
   }
@@ -49,7 +77,42 @@ void VideoPipeline::on_frame(const platform::RawFrame& frame) {
   const bool keyframe = host_.take_keyframe_request();
   auto units = encoder_->encode(frame, static_cast<std::int64_t>(at.count() * kPtsClock), keyframe);
   const auto finished = steady_clock::now();
+  last_encode_ = finished;
+  broadcast(std::move(units), at);
+  ++frames_;
+  encoding_ += finished - started;
+  report(finished);
+}
 
+void VideoPipeline::refresh(const std::stop_token& stop) {
+  while (!stop.stop_requested()) {
+    std::this_thread::sleep_for(kRefreshCheck);
+
+    if (!host_.has_viewers() || !host_.keyframe_pending()) {
+      continue;
+    }
+
+    const std::lock_guard lock(mutex_);
+    const auto now = steady_clock::now();
+
+    // Capture still flowing: the next frame carries the keyframe.
+    if (now - last_encode_ < kStaticAfter) {
+      continue;
+    }
+
+    try {
+      const duration<double> at = now - host_.started();
+      broadcast(encoder_->repeat(static_cast<std::int64_t>(at.count() * kPtsClock),
+                                 host_.take_keyframe_request()),
+                at);
+      last_encode_ = now;
+    } catch (const std::exception& error) {
+      std::cerr << "keyframe refresh failed: " << error.what() << '\n';
+    }
+  }
+}
+
+void VideoPipeline::broadcast(std::vector<media::Bytes> units, duration<double> at) {
   for (auto& unit : units) {
     bytes_ += static_cast<std::int64_t>(unit.size());
 
@@ -57,10 +120,6 @@ void VideoPipeline::on_frame(const platform::RawFrame& frame) {
       host_.broadcast_video(*video, at);
     }
   }
-
-  ++frames_;
-  encoding_ += finished - started;
-  report(finished);
 }
 
 void VideoPipeline::report(steady_clock::time_point now) {
@@ -72,10 +131,12 @@ void VideoPipeline::report(steady_clock::time_point now) {
 
   std::cout << std::fixed << std::setprecision(1) << "video: " << frames_ / window.count()
             << " fps, encode " << 1000.0 * encoding_.count() / frames_ << " ms/frame, "
-            << static_cast<double>(bytes_) * 8.0 / window.count() / 1e6 << " Mbit/s\n";
+            << static_cast<double>(bytes_) * 8.0 / window.count() / 1e6 << " Mbit/s, "
+            << skipped_ << " unchanged frames skipped\n";
   window_start_ = now;
   frames_ = 0;
   bytes_ = 0;
+  skipped_ = 0;
   encoding_ = duration<double>{0};
 }
 
@@ -84,6 +145,7 @@ AudioPipeline::AudioPipeline(Host& host, std::int64_t bitrate)
 
 void AudioPipeline::on_samples(std::span<const float> samples) {
   if (!origin_) {
+    platform::raise_thread_priority();
     origin_ = steady_clock::now() - host_.started();
   }
 

@@ -27,6 +27,7 @@ struct Arguments {
   std::string source = "screen";
   int fps = 60;
   int megabits = 20;
+  int slices = 1;
   bool audio = true;
   bool help = false;
 };
@@ -35,9 +36,12 @@ constexpr std::string_view kUsage =
     "usage: stream-lan-host [options]\n"
     "  --server <ws-url>   signaling WebSocket (default ws://127.0.0.1:3001/ws)\n"
     "  --nickname <name>   name viewers see (default \"Native host\")\n"
-    "  --source <kind>     screen (asks the desktop which one) or test (a pattern)\n"
+    "  --source <kind>     screen: asks the desktop which one\n"
+    "                      direct: first monitor, no picker (Linux: needs CAP_SYS_ADMIN)\n"
+    "                      test: a pattern from memory; test-gpu: the same from GPU memory\n"
     "  --fps <n>           capture and encode rate (default 60)\n"
     "  --bitrate <mbit>    video bitrate in Mbit/s (default 20)\n"
+    "  --slices <n>        slices per frame, so the encoder can work on them in parallel (default 1)\n"
     "  --no-audio          leave system audio out\n";
 
 bool parse_number(std::string_view text, int& out) {
@@ -51,12 +55,15 @@ bool parse_option(std::string_view flag, std::string_view value, Arguments& out)
     out.server = value;
   } else if (flag == "--nickname") {
     out.nickname = value;
-  } else if (flag == "--source" && (value == "screen" || value == "test")) {
+  } else if (flag == "--source" &&
+             (value == "screen" || value == "direct" || value == "test" || value == "test-gpu")) {
     out.source = value;
   } else if (flag == "--fps") {
     return parse_number(value, out.fps);
   } else if (flag == "--bitrate") {
     return parse_number(value, out.megabits);
+  } else if (flag == "--slices") {
+    return parse_number(value, out.slices);
   } else {
     return false;
   }
@@ -80,6 +87,28 @@ bool parse(std::span<char*> args, Arguments& out) {
   return true;
 }
 
+std::unique_ptr<stream_lan::platform::Capture> open_screen(const Arguments& arguments,
+                                                          stream_lan::VideoPipeline& video) {
+  namespace platform = stream_lan::platform;
+  const auto on_frame = [&video](const platform::RawFrame& frame) { video.on_frame(frame); };
+  const bool gpu_frames = video.reads_gpu_frames();
+
+  if (arguments.source == "test") {
+    return std::make_unique<stream_lan::TestPattern>(kTestWidth, kTestHeight, arguments.fps,
+                                                     on_frame);
+  }
+
+  if (arguments.source == "test-gpu") {
+    return platform::capture_gpu_test_pattern(kTestWidth, kTestHeight, arguments.fps, on_frame);
+  }
+
+  if (arguments.source == "direct") {
+    return platform::capture_screen_direct(arguments.fps, gpu_frames, on_frame);
+  }
+
+  return platform::capture_screen(arguments.fps, gpu_frames, on_frame);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -98,7 +127,8 @@ int main(int argc, char** argv) try {
 
   // Declared before the captures, so captures stop first and never call into a dead host.
   stream_lan::Host host({arguments.server, {arguments.nickname, "#22c55e"}});
-  stream_lan::VideoPipeline video(host, arguments.fps, arguments.megabits * kMegabit);
+  stream_lan::VideoPipeline video(host, arguments.fps, arguments.megabits * kMegabit,
+                                  arguments.slices);
   std::unique_ptr<stream_lan::AudioPipeline> audio;
   std::unique_ptr<stream_lan::platform::Capture> audio_capture;
 
@@ -112,14 +142,7 @@ int main(int argc, char** argv) try {
     }
   }
 
-  const auto on_frame = [&video](const stream_lan::platform::RawFrame& frame) {
-    video.on_frame(frame);
-  };
-  const auto screen = arguments.source == "test"
-                          ? std::unique_ptr<stream_lan::platform::Capture>(
-                                std::make_unique<stream_lan::TestPattern>(kTestWidth, kTestHeight,
-                                                                          arguments.fps, on_frame))
-                          : stream_lan::platform::capture_screen(arguments.fps, on_frame);
+  const auto screen = open_screen(arguments, video);
 
   return host.run(stop_requested);
 } catch (const std::exception& error) {

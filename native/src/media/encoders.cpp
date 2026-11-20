@@ -21,7 +21,8 @@ constexpr int kPtsClock = 90'000;
 constexpr int kAudioRate = 48'000;
 constexpr int kStereo = 2;
 constexpr int kKeyframeSeconds = 10;
-constexpr int kSurfacePool = 4;
+// The encoder holds a few surfaces, the repeat keeps one, and the next frame needs one.
+constexpr int kSurfacePool = 8;
 
 std::string describe(int error) {
   std::array<char, AV_ERROR_MAX_STRING_SIZE> text{};
@@ -61,10 +62,17 @@ AVDictionary* latency_options(std::string_view encoder) {
     av_dict_set(&options, "zerolatency", "1", 0);
     av_dict_set(&options, "delay", "0", 0);
     av_dict_set(&options, "forced-idr", "1", 0);
-  } else if (encoder == "h264_vaapi" || encoder == "h264_qsv") {
+  } else if (encoder == "h264_vaapi") {
+    av_dict_set(&options, "async_depth", "1", 0);
+    // Identifier, timing and recovery-point SEI ride every frame and no browser reads them.
+    av_dict_set(&options, "sei", "0", 0);
+  } else if (encoder == "h264_qsv") {
     av_dict_set(&options, "async_depth", "1", 0);
   } else if (encoder == "h264_amf") {
     av_dict_set(&options, "usage", "ultralowlatency", 0);
+    av_dict_set(&options, "latency", "1", 0);
+    av_dict_set(&options, "filler_data", "0", 0);
+    av_dict_set(&options, "header_insertion_mode", "idr", 0);
   } else if (encoder == "h264_mf") {
     av_dict_set(&options, "hw_encoding", "1", 0);
     av_dict_set(&options, "scenario", "display_remoting", 0);
@@ -114,6 +122,12 @@ int VideoEncoder::width() const { return context_->width; }
 
 int VideoEncoder::height() const { return context_->height; }
 
+bool VideoEncoder::reads_gpu_frames() const { return context_->hw_frames_ctx != nullptr; }
+
+bool VideoEncoder::uses_device(const AVBufferRef* device) const {
+  return device == nullptr || (device_ != nullptr && device_->data == device->data);
+}
+
 bool VideoEncoder::open(const VideoSettings& settings, const platform::EncoderChoice& choice) {
   const AVCodec* codec = avcodec_find_encoder_by_name(choice.encoder);
 
@@ -127,8 +141,16 @@ bool VideoEncoder::open(const VideoSettings& settings, const platform::EncoderCh
     const AVHWDeviceType type = av_hwdevice_find_type_by_name(choice.device);
     surface_format = device_format(codec, type);
 
-    if (surface_format == AV_PIX_FMT_NONE ||
-        av_hwdevice_ctx_create(&device_, type, nullptr, nullptr, 0) < 0) {
+    if (surface_format == AV_PIX_FMT_NONE) {
+      return false;
+    }
+
+    const auto* shared =
+        settings.device != nullptr ? reinterpret_cast<const AVHWDeviceContext*>(settings.device->data) : nullptr;
+
+    if (shared != nullptr && shared->type == type) {
+      device_ = av_buffer_ref(settings.device);
+    } else if (av_hwdevice_ctx_create(&device_, type, nullptr, nullptr, 0) < 0) {
       return false;
     }
   }
@@ -146,6 +168,12 @@ bool VideoEncoder::open(const VideoSettings& settings, const platform::EncoderCh
   // A quarter second of buffer keeps frame sizes, and so network bursts, close to the mean.
   context_->rc_buffer_size = static_cast<int>(settings.bitrate / 4);
   context_->flags |= AV_CODEC_FLAG_LOW_DELAY;
+  context_->slices = settings.slices;
+  // Tagged in the stream so the viewer's decoder converts back with the same matrix.
+  context_->colorspace = AVCOL_SPC_BT709;
+  context_->color_primaries = AVCOL_PRI_BT709;
+  context_->color_trc = AVCOL_TRC_BT709;
+  context_->color_range = AVCOL_RANGE_MPEG;
   // ponytail: Constrained Baseline is the one H.264 profile every browser must decode
   // (RFC 7742); negotiating Constrained High per room would buy CABAC's efficiency.
   context_->profile = AV_PROFILE_H264_CONSTRAINED_BASELINE;
@@ -159,6 +187,7 @@ bool VideoEncoder::open(const VideoSettings& settings, const platform::EncoderCh
     pool->width = settings.width;
     pool->height = settings.height;
     pool->initial_pool_size = kSurfacePool;
+    platform::prepare_surfaces(frames);
 
     if (av_hwframe_ctx_init(frames) < 0) {
       av_buffer_unref(&frames);
@@ -183,12 +212,15 @@ bool VideoEncoder::open(const VideoSettings& settings, const platform::EncoderCh
   check(av_frame_get_buffer(nv12_, 0), "NV12 frame");
   surface_ = av_frame_alloc();
   source_ = av_frame_alloc();
+  last_ = av_frame_alloc();
   packet_ = av_packet_alloc();
 
   return true;
 }
 
 void VideoEncoder::close() {
+  importer_.reset();
+  av_frame_free(&last_);
   sws_freeContext(convert_);
   convert_ = nullptr;
   av_packet_free(&packet_);
@@ -203,10 +235,9 @@ void VideoEncoder::close() {
   av_buffer_unref(&device_);
 }
 
-std::vector<Bytes> VideoEncoder::encode(const platform::RawFrame& frame, std::int64_t pts_90khz,
-                                        bool keyframe) {
-  // ponytail: RGB to NV12 runs on the CPU, sliced across cores, and is then uploaded;
-  // importing the capture's DMA-BUF and converting on the GPU would remove both copies.
+void VideoEncoder::convert_on_cpu(const platform::RawFrame& frame) {
+  // ponytail: the shared-memory path converts RGB to NV12 on the CPU, sliced across cores,
+  // then uploads; GPU frames (DMA-BUF, D3D11) take the importer instead.
   const AVPixelFormat format = source_format(frame.format);
 
   if (convert_ == nullptr || convert_format_ != format) {
@@ -221,6 +252,9 @@ std::vector<Bytes> VideoEncoder::encode(const platform::RawFrame& frame, std::in
     av_opt_set_int(convert_, "sws_flags", SWS_FAST_BILINEAR, 0);
     av_opt_set_int(convert_, "threads", 0, 0);
     check(sws_init_context(convert_, nullptr, nullptr), "RGB to NV12 conversion");
+    // Full-range RGB in, limited-range BT.709 out, matching the tags on the stream.
+    const int* bt709 = sws_getCoefficients(SWS_CS_ITU709);
+    sws_setColorspaceDetails(convert_, bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16);
     convert_format_ = format;
   }
 
@@ -232,16 +266,58 @@ std::vector<Bytes> VideoEncoder::encode(const platform::RawFrame& frame, std::in
   source_->data[0] = const_cast<std::uint8_t*>(reinterpret_cast<const std::uint8_t*>(frame.data));
   source_->linesize[0] = frame.stride;
   check(sws_scale_frame(convert_, nv12_, source_), "RGB to NV12 conversion");
+}
+
+std::vector<Bytes> VideoEncoder::encode(const platform::RawFrame& frame, std::int64_t pts_90khz,
+                                        bool keyframe) {
+  const bool on_gpu = frame.data == nullptr;
+
+  if (on_gpu) {
+    if (context_->hw_frames_ctx == nullptr) {
+      throw std::runtime_error(name_ + " cannot read frames from GPU memory");
+    }
+
+    if (!importer_) {
+      importer_ = platform::frame_importer(device_, context_->width, context_->height);
+    }
+
+    if (!importer_) {
+      throw std::runtime_error("no GPU import for " + name_ + " on this system");
+    }
+  } else {
+    convert_on_cpu(frame);
+  }
 
   AVFrame* input = nv12_;
 
   if (context_->hw_frames_ctx != nullptr) {
     av_frame_unref(surface_);
     check(av_hwframe_get_buffer(context_->hw_frames_ctx, surface_, 0), "GPU surface");
-    check(av_hwframe_transfer_data(surface_, nv12_, 0), "GPU upload");
+
+    if (on_gpu) {
+      importer_->import(frame, surface_);
+    } else {
+      check(av_hwframe_transfer_data(surface_, nv12_, 0), "GPU upload");
+    }
+
     input = surface_;
   }
 
+  av_frame_unref(last_);
+  check(av_frame_ref(last_, input), "keep frame");
+
+  return send(input, pts_90khz, keyframe);
+}
+
+std::vector<Bytes> VideoEncoder::repeat(std::int64_t pts_90khz, bool keyframe) {
+  if (last_->buf[0] == nullptr) {
+    return {};
+  }
+
+  return send(last_, pts_90khz, keyframe);
+}
+
+std::vector<Bytes> VideoEncoder::send(AVFrame* input, std::int64_t pts_90khz, bool keyframe) {
   // Two captures in the same tick would repeat a pts, which encoders reject.
   last_pts_ = std::max(pts_90khz, last_pts_ + 1);
   input->pts = last_pts_;

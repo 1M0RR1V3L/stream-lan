@@ -54,7 +54,7 @@ if(WIN32)
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET
-    libavcodec libavutil libswscale libpipewire-0.3 libsystemd)
+    libavcodec libavutil libswscale libpipewire-0.3 libsystemd libva libva-drm libdrm)
 endif()
 
 # Warnings fail the build, as they do in the web workspace.
@@ -81,15 +81,20 @@ stream_lan_warnings(stream-lan-host)
 # Each OS gets its own capture and encode backends; the rest of the host only sees
 # the interfaces in src/platform/platform.hpp.
 if(WIN32)
-  target_sources(stream-lan-host PRIVATE src/platform/windows/platform.cpp)
-  target_link_libraries(stream-lan-host PRIVATE stream-lan-ffmpeg)
+  target_sources(stream-lan-host PRIVATE
+    src/platform/windows/platform.cpp src/platform/windows/screen.cpp
+    src/platform/windows/audio.cpp)
+  target_link_libraries(stream-lan-host PRIVATE stream-lan-ffmpeg
+    d3d11 dxgi avrt winmm ole32)
   # Keeps <windows.h> from defining min/max macros and pulling in rarely used headers.
   target_compile_definitions(stream-lan-host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   add_custom_command(TARGET stream-lan-host POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${ffmpeg_SOURCE_DIR}/bin $<TARGET_FILE_DIR:stream-lan-host>)
 else()
   target_sources(stream-lan-host PRIVATE
-    src/platform/linux/platform.cpp src/platform/linux/portal.cpp src/platform/linux/spa_params.c)
+    src/platform/linux/platform.cpp src/platform/linux/portal.cpp src/platform/linux/spa_params.c
+    src/platform/linux/screen.cpp src/platform/linux/audio.cpp src/platform/linux/kms.cpp
+    src/platform/linux/va_import.cpp)
   target_link_libraries(stream-lan-host PRIVATE PkgConfig::LINUX_MEDIA)
 endif()
 
