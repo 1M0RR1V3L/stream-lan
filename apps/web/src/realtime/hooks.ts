@@ -12,7 +12,7 @@ import type { PlayerState } from "./player.ts";
 import { SignalingClient } from "./signaling.ts";
 import type { SignalingState } from "./state.ts";
 import { statsReader } from "./stats.ts";
-import type { StatsSummary } from "./stats.ts";
+import type { StatsView } from "./stats.ts";
 import { ViewerWatch } from "./viewer-watch.ts";
 import type { WatchState } from "./viewer-watch.ts";
 
@@ -79,7 +79,7 @@ export function usePlayer(
 }
 
 /** Flips on each press of `key`, except while the person is typing in a field. */
-export function useKeyToggle(key: string): boolean {
+export function useKeyToggle(key: string): [boolean, () => void] {
   const [on, setOn] = useState(false);
 
   useEffect(() => {
@@ -102,22 +102,27 @@ export function useKeyToggle(key: string): boolean {
     };
   }, [key]);
 
-  return on;
+  return [
+    on,
+    () => {
+      setOn((value) => !value);
+    },
+  ];
 }
 
 /** Polls `getStats()` once a second while `open`; nothing runs while it is closed. */
 export function useStats(
   connection: RTCPeerConnection | undefined,
   open: boolean
-): StatsSummary | undefined {
-  const [summary, setSummary] = useState<StatsSummary>();
+): StatsView | undefined {
+  const [view, setView] = useState<StatsView>();
 
   useEffect(() => {
     const read = connection === undefined ? undefined : statsReader(connection);
 
     const poll = async () => {
       if (read !== undefined) {
-        setSummary(await read());
+        setView(await read());
       }
     };
 
@@ -135,5 +140,5 @@ export function useStats(
     };
   }, [connection, open]);
 
-  return open ? summary : undefined;
+  return open ? view : undefined;
 }

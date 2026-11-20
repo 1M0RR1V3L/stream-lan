@@ -19,25 +19,58 @@ function inbound(timestamp: number, bytesReceived: number) {
     frameHeight: 1080,
     frameWidth: 1920,
     framesDecoded: 600,
+    framesDropped: 3,
     framesPerSecond: 60,
+    freezeCount: 1,
     id: "IV",
     jitterBufferDelay: 3,
     jitterBufferEmittedCount: 600,
     kind: "video",
+    nackCount: 7,
+    packetsLost: 32,
+    pliCount: 2,
     timestamp,
     totalDecodeTime: 1.2,
     type: "inbound-rtp",
   };
 }
 
+// A second later: 60 more frames, which waited 1.2 s in the buffer and decoded in 0.06 s.
+const oneSecondLater = {
+  ...inbound(2000, 1_000_000),
+  framesDecoded: 660,
+  jitterBufferDelay: 4.2,
+  jitterBufferEmittedCount: 660,
+  totalDecodeTime: 1.26,
+};
+
 const report = [
-  { id: "IA", kind: "audio", timestamp: 1000, type: "inbound-rtp" },
+  {
+    codecId: "C2",
+    id: "IA",
+    kind: "audio",
+    timestamp: 1000,
+    type: "inbound-rtp",
+  },
   inbound(2000, 1_000_000),
-  { id: "C1", mimeType: "video/H264", type: "codec" },
+  { id: "C1", mimeType: "video/H264", payloadType: 102, type: "codec" },
+  { id: "C2", mimeType: "audio/opus", payloadType: 111, type: "codec" },
   { id: "T1", selectedCandidatePairId: "CP1", type: "transport" },
   pair,
-  { candidateType: "host", id: "L1", type: "local-candidate" },
-  { candidateType: "srflx", id: "R1", type: "remote-candidate" },
+  {
+    candidateType: "host",
+    id: "L1",
+    protocol: "udp",
+    type: "local-candidate",
+  },
+  {
+    address: "10.147.17.5",
+    candidateType: "prflx",
+    id: "R1",
+    port: 50_123,
+    protocol: "udp",
+    type: "remote-candidate",
+  },
   { id: "M1", kind: "video", type: "media-source" },
 ];
 
@@ -46,17 +79,43 @@ describe(summarizeStats, () => {
     const { summary } = summarizeStats(report, undefined);
 
     expect(summary).toStrictEqual({
+      audioCodec: "opus (111)",
       bitrateKbps: undefined,
-      codec: "H264",
-      decodeMs: 2,
+      candidates: "host ↔ prflx · udp",
+      codec: "H264 (102)",
+      decodeMs: undefined,
       fps: 60,
+      framesDecoded: 600,
+      framesDropped: 3,
+      freezeCount: 1,
       implementation: "ExternalDecoder",
-      jitterBufferMs: 5,
-      packetsLost: undefined,
+      jitterBufferMs: undefined,
+      nackCount: 7,
+      packetsLost: 32,
+      peerAddress: "10.147.17.5:50123",
+      pliCount: 2,
       resolution: "1920×1080",
       route: "direct",
       rttMs: 4,
     });
+  });
+
+  it("averages the jitter buffer and decode time over the last second, not since the start", () => {
+    // Lifetime averages here would be 5 ms and 2 ms; the last second alone is 20 ms and 1 ms.
+    const first = summarizeStats([inbound(1000, 0)], undefined);
+    const second = summarizeStats([oneSecondLater], first.sample);
+
+    expect(second.summary.jitterBufferMs).toBeCloseTo(20);
+    expect(second.summary.decodeMs).toBeCloseTo(1);
+  });
+
+  it("reports nothing for an interval in which the counters went back to zero", () => {
+    const first = summarizeStats([oneSecondLater], undefined);
+    const reset = summarizeStats([inbound(3000, 500)], first.sample);
+
+    expect(reset.summary.bitrateKbps).toBeUndefined();
+    expect(reset.summary.jitterBufferMs).toBeUndefined();
+    expect(reset.summary.decodeMs).toBeUndefined();
   });
 
   it("turns two byte counters one second apart into kilobits per second", () => {

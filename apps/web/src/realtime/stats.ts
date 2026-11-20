@@ -1,5 +1,8 @@
 import * as v from "valibot";
 
+import { emptyHistory, pushHistory } from "./stats-history.ts";
+import type { StatsHistory } from "./stats-history.ts";
+
 /** The numbers DECISIONS.md section 8 asks the overlay to show. */
 export interface StatsSummary {
   rttMs: number | undefined;
@@ -7,23 +10,42 @@ export interface StatsSummary {
   resolution: string | undefined;
   bitrateKbps: number | undefined;
   codec: string | undefined;
+  audioCodec: string | undefined;
   implementation: string | undefined;
+  /** Averaged over the last reading only; lifetime averages hide what happens now. */
   jitterBufferMs: number | undefined;
   decodeMs: number | undefined;
   packetsLost: number | undefined;
+  framesDecoded: number | undefined;
+  framesDropped: number | undefined;
+  freezeCount: number | undefined;
+  nackCount: number | undefined;
+  pliCount: number | undefined;
   /** "direct" unless either end of the selected ICE pair is a TURN relay. */
   route: "direct" | "relay" | undefined;
+  /** The other end of the pair in use, for checking the ZeroTier path by eye. */
+  peerAddress: string | undefined;
+  candidates: string | undefined;
 }
 
-/** What the next reading needs to turn byte counters into a bitrate. */
+/** The cumulative counters the next reading turns into per-interval numbers. */
 export interface StatsSample {
   at: number;
   bytes: number;
+  jitterBufferDelay: number | undefined;
+  jitterBufferEmittedCount: number | undefined;
+  totalDecodeTime: number | undefined;
+  framesDecoded: number | undefined;
 }
 
 export interface StatsReading {
   summary: StatsSummary;
   sample: StatsSample | undefined;
+}
+
+export interface StatsView {
+  summary: StatsSummary;
+  history: StatsHistory;
 }
 
 const count = v.optional(v.number());
@@ -38,12 +60,16 @@ const StatSchema = v.variant("type", [
     frameHeight: count,
     frameWidth: count,
     framesDecoded: count,
+    framesDropped: count,
     framesPerSecond: count,
+    freezeCount: count,
     id: v.string(),
     jitterBufferDelay: count,
     jitterBufferEmittedCount: count,
-    kind: v.literal("video"),
+    kind: v.picklist(["audio", "video"]),
+    nackCount: count,
     packetsLost: count,
+    pliCount: count,
     timestamp: v.number(),
     totalDecodeTime: count,
     type: v.literal("inbound-rtp"),
@@ -56,7 +82,7 @@ const StatSchema = v.variant("type", [
     frameWidth: count,
     framesPerSecond: count,
     id: v.string(),
-    kind: v.literal("video"),
+    kind: v.picklist(["audio", "video"]),
     timestamp: v.number(),
     type: v.literal("outbound-rtp"),
   }),
@@ -69,8 +95,11 @@ const StatSchema = v.variant("type", [
     type: v.literal("candidate-pair"),
   }),
   v.object({
+    address: name,
     candidateType: name,
     id: v.string(),
+    port: count,
+    protocol: name,
     type: v.picklist(["local-candidate", "remote-candidate"]),
   }),
   v.object({
@@ -78,7 +107,12 @@ const StatSchema = v.variant("type", [
     selectedCandidatePairId: name,
     type: v.literal("transport"),
   }),
-  v.object({ id: v.string(), mimeType: v.string(), type: v.literal("codec") }),
+  v.object({
+    id: v.string(),
+    mimeType: v.string(),
+    payloadType: count,
+    type: v.literal("codec"),
+  }),
 ]);
 
 type Stat = v.InferOutput<typeof StatSchema>;
@@ -87,13 +121,36 @@ type Rtp = Extract<Stat, { type: "inbound-rtp" | "outbound-rtp" }>;
 
 type Pair = Extract<Stat, { type: "candidate-pair" }>;
 
-function perFrameMs(
-  total: number | undefined,
-  frames: number | undefined
+type Candidate = Extract<
+  Stat,
+  { type: "local-candidate" | "remote-candidate" }
+>;
+
+type Counter = Exclude<keyof StatsSample, "at" | "bytes">;
+
+function delta(
+  sample: StatsSample | undefined,
+  previous: StatsSample | undefined,
+  key: Counter
 ): number | undefined {
-  return total === undefined || frames === undefined || frames === 0
+  const now = sample?.[key];
+  const before = previous?.[key];
+
+  return now === undefined || before === undefined ? undefined : now - before;
+}
+
+// A non-positive frame delta means the counters reset with a new stream; skip it.
+function perFrameMs(
+  sample: StatsSample | undefined,
+  previous: StatsSample | undefined,
+  [total, frames]: [Counter, Counter]
+): number | undefined {
+  const seconds = delta(sample, previous, total);
+  const emitted = delta(sample, previous, frames);
+
+  return seconds === undefined || emitted === undefined || emitted <= 0
     ? undefined
-    : (total / frames) * 1000;
+    : (seconds / emitted) * 1000;
 }
 
 function selectedPair(stats: Stat[]): Pair | undefined {
@@ -107,30 +164,65 @@ function selectedPair(stats: Stat[]): Pair | undefined {
     : pairs.find((pair) => pair.id === selectedId);
 }
 
-function routeOf(stats: Stat[], pair: Pair | undefined): StatsSummary["route"] {
-  const ends = stats.filter(
-    (stat) =>
+function candidate(stats: Stat[], id: string | undefined) {
+  return stats.find(
+    (stat): stat is Candidate =>
       (stat.type === "local-candidate" || stat.type === "remote-candidate") &&
-      (stat.id === pair?.localCandidateId ||
-        stat.id === pair?.remoteCandidateId)
+      stat.id === id
   );
+}
 
-  const relayed = ends.some(
-    (end) => "candidateType" in end && end.candidateType === "relay"
-  );
-
+function pathOf(stats: Stat[], pair: Pair | undefined): Partial<StatsSummary> {
+  const local = candidate(stats, pair?.localCandidateId);
+  const remote = candidate(stats, pair?.remoteCandidateId);
+  const relayed = [local, remote].some((end) => end?.candidateType === "relay");
+  const known = remote?.address !== undefined && remote.port !== undefined;
   const route = relayed ? "relay" : "direct";
 
-  return pair === undefined ? undefined : route;
+  return {
+    candidates:
+      local === undefined || remote === undefined
+        ? undefined
+        : `${local.candidateType} ↔ ${remote.candidateType} · ${local.protocol}`,
+    peerAddress: known ? `${remote.address}:${remote.port}` : undefined,
+    route: pair === undefined ? undefined : route,
+  };
+}
+
+function codecOf(stats: Stat[], rtp: Rtp | undefined): string | undefined {
+  const codec = stats.find(
+    (stat) => stat.type === "codec" && stat.id === rtp?.codecId
+  );
+
+  if (codec?.type !== "codec") {
+    return undefined;
+  }
+
+  const label = codec.mimeType.replace(/^(?:video|audio)\//u, "");
+
+  return codec.payloadType === undefined
+    ? label
+    : `${label} (${codec.payloadType})`;
 }
 
 function sampleOf(rtp: Rtp | undefined): StatsSample | undefined {
-  const bytes =
-    rtp?.type === "inbound-rtp" ? rtp.bytesReceived : rtp?.bytesSent;
+  if (rtp === undefined) {
+    return undefined;
+  }
 
-  return rtp === undefined || bytes === undefined
+  const inbound = rtp.type === "inbound-rtp" ? rtp : undefined;
+  const bytes = rtp.type === "inbound-rtp" ? rtp.bytesReceived : rtp.bytesSent;
+
+  return bytes === undefined
     ? undefined
-    : { at: rtp.timestamp, bytes };
+    : {
+        at: rtp.timestamp,
+        bytes,
+        framesDecoded: inbound?.framesDecoded,
+        jitterBufferDelay: inbound?.jitterBufferDelay,
+        jitterBufferEmittedCount: inbound?.jitterBufferEmittedCount,
+        totalDecodeTime: inbound?.totalDecodeTime,
+      };
 }
 
 function bitrateKbps(
@@ -142,25 +234,42 @@ function bitrateKbps(
       ? 0
       : sample.at - previous.at;
 
+  const bytes =
+    sample === undefined || previous === undefined
+      ? -1
+      : sample.bytes - previous.bytes;
+
   // Bytes × 8 over milliseconds is already kilobits per second.
-  return sample === undefined || previous === undefined || elapsedMs <= 0
+  return elapsedMs <= 0 || bytes < 0
     ? undefined
-    : Math.round(((sample.bytes - previous.bytes) * 8) / elapsedMs);
+    : Math.round((bytes * 8) / elapsedMs);
 }
 
-function decoding(rtp: Rtp | undefined): Partial<StatsSummary> {
+function receiving(rtp: Rtp | undefined): Partial<StatsSummary> {
   if (rtp?.type !== "inbound-rtp") {
     return { implementation: rtp?.encoderImplementation };
   }
 
   return {
-    decodeMs: perFrameMs(rtp.totalDecodeTime, rtp.framesDecoded),
+    framesDecoded: rtp.framesDecoded,
+    framesDropped: rtp.framesDropped,
+    freezeCount: rtp.freezeCount,
     implementation: rtp.decoderImplementation,
-    jitterBufferMs: perFrameMs(
-      rtp.jitterBufferDelay,
-      rtp.jitterBufferEmittedCount
-    ),
+    nackCount: rtp.nackCount,
     packetsLost: rtp.packetsLost,
+    pliCount: rtp.pliCount,
+  };
+}
+
+function streams(stats: Stat[]) {
+  const rtps = stats.filter(
+    (stat): stat is Rtp =>
+      stat.type === "inbound-rtp" || stat.type === "outbound-rtp"
+  );
+
+  return {
+    audio: rtps.find((rtp) => rtp.kind === "audio"),
+    video: rtps.find((rtp) => rtp.kind === "video"),
   };
 }
 
@@ -175,56 +284,62 @@ export function summarizeStats(
     return parsed.success ? [parsed.output] : [];
   });
 
-  const rtp = stats.find(
-    (stat): stat is Rtp =>
-      stat.type === "inbound-rtp" || stat.type === "outbound-rtp"
-  );
-
-  const codec = stats.find(
-    (stat) => stat.type === "codec" && stat.id === rtp?.codecId
-  );
-
+  const { audio, video } = streams(stats);
   const pair = selectedPair(stats);
-  const sample = sampleOf(rtp);
+  const sample = sampleOf(video);
   const rtt = pair?.currentRoundTripTime;
-  const width = rtp?.frameWidth;
-  const height = rtp?.frameHeight;
+  const width = video?.frameWidth;
+  const height = video?.frameHeight;
 
   return {
     sample,
     summary: {
+      audioCodec: codecOf(stats, audio),
       bitrateKbps: bitrateKbps(sample, previous),
-      codec:
-        codec && "mimeType" in codec
-          ? codec.mimeType.replace("video/", "")
-          : undefined,
-      decodeMs: undefined,
-      fps: rtp?.framesPerSecond,
+      candidates: undefined,
+      codec: codecOf(stats, video),
+      decodeMs: perFrameMs(sample, previous, [
+        "totalDecodeTime",
+        "framesDecoded",
+      ]),
+      fps: video?.framesPerSecond,
+      framesDecoded: undefined,
+      framesDropped: undefined,
+      freezeCount: undefined,
       implementation: undefined,
-      jitterBufferMs: undefined,
+      jitterBufferMs: perFrameMs(sample, previous, [
+        "jitterBufferDelay",
+        "jitterBufferEmittedCount",
+      ]),
+      nackCount: undefined,
       packetsLost: undefined,
+      peerAddress: undefined,
+      pliCount: undefined,
       resolution:
         width === undefined || height === undefined
           ? undefined
           : `${width}×${height}`,
-      route: routeOf(stats, pair),
+      route: undefined,
       rttMs: rtt === undefined ? undefined : rtt * 1000,
-      ...decoding(rtp),
+      ...receiving(video),
+      ...pathOf(stats, pair),
     },
   };
 }
 
-/** A reader that remembers its last sample, so each call can report a bitrate. */
+/** A reader that remembers its last sample and the last minute of readings. */
 export function statsReader(connection: RTCPeerConnection) {
   let previous: StatsSample | undefined;
+  let history = emptyHistory();
 
-  return async (): Promise<StatsSummary> => {
+  return async (): Promise<StatsView> => {
     const report = await connection.getStats();
     const entries: Iterable<object> = report.values();
     const reading = summarizeStats(entries, previous);
 
     previous = reading.sample;
+    history = pushHistory(history, reading.summary);
 
-    return reading.summary;
+    return { history, summary: reading.summary };
   };
 }
