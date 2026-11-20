@@ -14,9 +14,10 @@ export interface Quality {
 // Without an explicit frame rate Chrome tends to capture screens at 30 FPS.
 export const DEFAULT_QUALITY: Quality = { frameRate: 60, resolution: "source" };
 
-// 1080p60 at ~8 Mbps per viewer (DECISIONS.md section 6), scaled by pixels per second,
-// so a larger source is not starved into a lower resolution by a fixed ceiling.
-const BITS_PER_PIXEL = 8_000_000 / (1920 * 1080 * 60);
+// Leaving maxBitrate unset keeps Chrome's conservative screen-share cap (DECISIONS.md
+// section 8). A ceiling no stream reaches leaves each viewer's congestion control as the
+// only limit, so a fast link gets the best the encoder can make and a slow one adapts.
+const UNCAPPED_BITRATE = 100_000_000;
 
 export interface VideoEncoding {
   maxBitrate: number;
@@ -32,34 +33,9 @@ export function videoConstraints(quality: Quality): MediaTrackConstraints {
     : { frameRate, height: { max: quality.resolution } };
 }
 
-/** The host's screen in device pixels: the largest frame Source can deliver from it. */
-function screenPixels(): number {
-  const { width, height } = window.screen;
-
-  return Math.round(width * height * window.devicePixelRatio ** 2);
-}
-
-/**
- * The sender's ceilings: the larger of what the capture reports and the preset's
- * 16:9 box (the screen, for Source). `getSettings()` can lag a constraint change,
- * and a loose ceiling costs nothing, while a tight one locks the encoder small.
- */
-export function encodingFor(
-  size: { width?: number; height?: number },
-  quality: Quality,
-  screen = screenPixels()
-): VideoEncoding {
-  const box =
-    quality.resolution === "source"
-      ? screen
-      : Math.round((quality.resolution * 16) / 9) * quality.resolution;
-
-  const pixels = Math.max((size.width ?? 0) * (size.height ?? 0), box);
-
-  return {
-    maxBitrate: Math.round(pixels * quality.frameRate * BITS_PER_PIXEL),
-    maxFramerate: quality.frameRate,
-  };
+/** The sender's ceilings: the host's frame rate, and no bitrate cap of our own. */
+export function encodingFor(quality: Quality): VideoEncoding {
+  return { maxBitrate: UNCAPPED_BITRATE, maxFramerate: quality.frameRate };
 }
 
 /** H.264 first, so the GPU encoder is likely; the rest stay as fallbacks. */

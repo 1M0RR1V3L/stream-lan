@@ -164,7 +164,7 @@ Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz toc
 | `receiver.jitterBufferTarget = 0` (fallback: `playoutDelayHint`) | Viewer | Maior ganho isolado em LAN |
 | `track.contentHint = "motion"` (jogo) / `"detail"` (texto) | Host | Prioriza FPS ou nitidez |
 | `degradationPreference: "maintain-framerate"` | Host | Sob pressão, baixa a resolução em vez de travar o FPS |
-| `maxBitrate` proporcional a pixels × FPS via `setParameters` (1080p60 = 8 Mbps) | Host | Remove o limite conservador do screen share sem prender uma fonte maior no orçamento de 1080p |
+| `maxBitrate` de 100 Mbps via `setParameters`, acima de qualquer stream | Host | Remove o limite conservador do screen share; quem decide o bitrate é o controle de congestionamento de cada viewer |
 | `setCodecPreferences` com H.264 primeiro | Host | Encode por hardware, menos CPU no mesh |
 | `getDisplayMedia` e `applyConstraints` com `frameRate` e `height: { max }` da qualidade escolhida | Host | Sem `frameRate` o Chrome costuma capturar a 30 FPS. `max` reduz a captura (e o custo do encode) sem ampliar uma janela menor |
 
