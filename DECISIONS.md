@@ -262,7 +262,7 @@ Cada camada roda de ponta a ponta antes da próxima começar.
    - Linux: portal XDG + PipeWire (ou KMS com `--source direct`), áudio do monitor do PipeWire em Opus. O DMA-BUF da captura vira superfície VA, o processador de vídeo da GPU converte para NV12 e o `h264_vaapi` codifica, sem cópia pela CPU. Sem DMA-BUF, cai para memória compartilhada e swscale.
    - Windows: DXGI Desktop Duplication, loopback do WASAPI e conversão no `ID3D11VideoProcessor` para a textura que o NVENC ou o AMF leem. Quick Sync e Media Foundation recebem NV12 da memória. Ainda não compilado: falta uma máquina Windows. O ponteiro do mouse não aparece, porque o Desktop Duplication o entrega à parte.
 3. Viewer nativo recebendo H.264: jitter buffer curto, pedido de NACK, decode por hardware (D3D11VA, VA-API) e sincronia de áudio e vídeo.
-4. Sinalização e SPA embutidas no host (`rtc::WebSocketServer`), sem Node e sem Caddy.
+4. **MVP feito:** sinalização e SPA embutidas no host, sem Node e sem Caddy. O civetweb (MIT) serve a SPA, compilada dentro do binário, e o `/ws` na mesma porta (3000 por padrão). Uma sala só, pública e sem senha. O navegador não pode criar sala nem expulsar ninguém. `--server` continua ligando o host a um servidor Fastify separado.
 5. H.265/AV1 só para o viewer nativo. Cada codec diferente na sala custa um encode a mais no host.
 
 ### Otimizações da captura e do encode

@@ -43,7 +43,7 @@ mise exec -- pnpm test
 
 ## Native host
 
-Build and run steps: [native/README.md](native/README.md). From `native/`:
+Build and run steps: [native/README.md](native/README.md). Run `mise exec -- pnpm build` first, so the host embeds the viewer web app. From `native/`:
 
 ```bash
 mise exec -- cmake --preset linux                    # or: --preset windows
