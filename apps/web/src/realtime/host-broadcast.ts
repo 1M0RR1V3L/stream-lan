@@ -1,4 +1,4 @@
-import type { ServerMessage } from "@stream-lan/shared";
+import type { ServerMessage, StreamState } from "@stream-lan/shared";
 
 import {
   CaptureError,
@@ -64,6 +64,22 @@ function stopAll(tracks: MediaStreamTrack[]) {
   for (const track of tracks) {
     track.stop();
   }
+}
+
+/**
+ * What to announce when this tab (re)takes the room, or `undefined` when the room is right.
+ * A reloaded page lost its capture, and a tab that kept one can come back after another
+ * tab of the same host announced "stopped".
+ */
+export function streamStateToAnnounce(
+  announced: StreamState,
+  capturing: boolean
+): Exclude<StreamState, "idle"> | undefined {
+  if (capturing) {
+    return announced === "sharing" ? undefined : "sharing";
+  }
+
+  return announced === "sharing" ? "stopped" : undefined;
 }
 
 function ignore() {
@@ -234,9 +250,13 @@ export class HostBroadcast {
     if (message.type === "room-joined" && message.role === "host") {
       this.#rejoined(message.room.viewers.map((peer) => peer.peerId));
 
-      // A reloaded page lost its capture; the room must not keep saying "sharing".
-      if (message.room.streamState === "sharing" && this.#video === undefined) {
-        this.#signaling.setStreamState("stopped");
+      const fix = streamStateToAnnounce(
+        message.room.streamState,
+        this.#video !== undefined
+      );
+
+      if (fix !== undefined) {
+        this.#signaling.setStreamState(fix);
       }
     } else if (message.type === "peer-joined") {
       this.#open(message.peer.peerId);
