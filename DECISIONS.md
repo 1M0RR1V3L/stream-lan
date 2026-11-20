@@ -244,6 +244,7 @@ Decidido em 2026-11-20. Substitui o desenho anterior em Rust (`str0m`/`webrtc-rs
 | Viewers | O navegador continua sendo o viewer padrão, sem mudança. Depois vem um viewer nativo leve em C++ (`stream-lan-viewer`), que divide com o host o mesmo código de sinalização e WebRTC |
 | WebRTC | **libdatachannel** (MPL-2.0): ICE, DTLS, SRTP, empacotamento RTP de H.264/H.265/AV1 e Opus, e cliente e servidor WebSocket |
 | Dependências C++ | `FetchContent` do CMake, fixadas por commit ou hash. OpenSSL vem do sistema (`libssl-dev` no Linux, o OpenSSL da imagem no Windows) |
+| Encode | **FFmpeg** (LGPL) para todos os encoders por hardware. No Linux vem da distro, porque o build precisa casar com a libva e o driver da GPU instalados. No Windows vem do build LGPL compartilhado da BtbN, fixado por hash. H.264 Constrained Baseline, o único perfil que todo navegador decodifica (RFC 7742), sem B-frames |
 | Só C++ | Python e Go foram descartados como camada entre o C++ e a rede. Python não ganha latência (a mídia fica no C++), e o WebRTC dele (aiortc) só tem encode H.264 por hardware no Raspberry Pi. Go obrigaria a uma interface C e, no Windows, a uma DLL, porque o cgo não aceita MSVC (golang/go#20982) |
 
 ### Referência: Sunshine
@@ -257,7 +258,7 @@ Decidido em 2026-11-20. Substitui o desenho anterior em Rust (`str0m`/`webrtc-rs
 Cada camada roda de ponta a ponta antes da próxima começar.
 
 1. **Feito:** o host entra numa sala do servidor Fastify atual e transmite os samples pré-codificados da libdatachannel (H.264 + Opus) para o viewer no navegador. Valida a sinalização, o WebRTC e o empacotamento, ainda sem captura.
-2. Captura e encode H.264 por hardware de verdade, respondendo ao PLI do viewer com um keyframe.
+2. **Feito no Linux:** captura pelo portal XDG + PipeWire, áudio do monitor do PipeWire em Opus, e encode H.264 por hardware via FFmpeg (NVENC ou VA-API), com keyframe no PLI do viewer e a cada viewer novo. No Windows falta a captura (Windows Graphics Capture e loopback do WASAPI). Os encoders do Windows (NVENC, AMF, Quick Sync, Media Foundation) já estão ligados e rodam com `--source test`.
 3. Viewer nativo recebendo H.264: jitter buffer curto, pedido de NACK, decode por hardware (D3D11VA, VA-API) e sincronia de áudio e vídeo.
 4. Sinalização e SPA embutidas no host (`rtc::WebSocketServer`), sem Node e sem Caddy.
 5. H.265/AV1 só para o viewer nativo. Cada codec diferente na sala custa um encode a mais no host.
@@ -266,6 +267,6 @@ Cada camada roda de ponta a ponta antes da próxima começar.
 
 - **Captura por SO.** Windows: DXGI Desktop Duplication ou Windows Graphics Capture. Linux: portal XDG + PipeWire no Wayland, X11 como fallback.
 - **Áudio do sistema.** Windows: loopback do WASAPI. Linux: monitor do PipeWire. Isso resolve no host nativo o problema de áudio do Linux da seção 7.
-- **Encode.** NVENC, AMF, Quick Sync e VA-API, direto ou via FFmpeg.
+- **Cópia zero.** Hoje a conversão RGB→NV12 roda na CPU (swscale em várias threads) e sobe para a GPU. Importar o DMA-BUF da captura e converter na GPU elimina as duas cópias.
 - **Adaptação de bitrate.** A libdatachannel traz `rembhandler`, mas não traz estimativa de banda por TWCC. Sem ela, a qualidade não se ajusta quando a rede oscila.
 - **Contrato da sinalização em C++.** Hoje ele é Valibot, em `web/packages/shared`, e o espelho em C++ fica em `native/src/signaling/messages.cpp`. As duas cópias não podem divergir: gerar um JSON Schema a partir do Valibot, ou manter uma suíte de mensagens de exemplo que os dois lados validam.

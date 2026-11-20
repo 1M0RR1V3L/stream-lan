@@ -109,12 +109,12 @@ mise exec -- pnpm test
 
 ## Host nativo
 
-Fica em `native/`. Por enquanto, ele entra numa sala do servidor de sinalização e transmite um vídeo de teste (os samples H.264 + Opus da libdatachannel) para os espectadores no navegador. A captura de tela vem na próxima camada (DECISIONS.md, seção 13).
+Fica em `native/`. No Linux, ele captura a tela pelo portal do desktop (PipeWire) e o áudio do sistema, codifica H.264 por hardware e transmite para os espectadores no navegador. No Windows, por enquanto, só o padrão de teste (`--source test`) funciona. A captura do Windows vem na próxima camada (DECISIONS.md, seção 13).
 
 Pré-requisitos fora do mise:
 
-- **Windows:** Visual Studio 2022 ou mais novo (basta o Build Tools) com a carga "Desenvolvimento para desktop com C++". Também o OpenSSL 3, onde o CMake encontra (`C:\Program Files\OpenSSL`).
-- **Linux:** GCC 13+ ou Clang 17+ e os headers do OpenSSL (`sudo apt install build-essential libssl-dev` no Ubuntu).
+- **Windows:** Visual Studio 2022 ou mais novo (basta o Build Tools) com a carga "Desenvolvimento para desktop com C++". Também o OpenSSL 3, onde o CMake encontra (`C:\Program Files\OpenSSL`). O FFmpeg é baixado pelo CMake.
+- **Linux (Ubuntu):** `sudo apt install build-essential libssl-dev libavcodec-dev libavutil-dev libswscale-dev libpipewire-0.3-dev libsystemd-dev`. Para o encode por hardware, o driver VA-API da GPU (`intel-media-va-driver` ou `mesa-va-drivers`) ou o driver da NVIDIA.
 
 ```bash
 cd native
@@ -131,4 +131,4 @@ Com o `pnpm dev` rodando, transmita para uma sala nova:
 ctest --test-dir build/linux -C Debug --output-on-failure
 ```
 
-O host imprime o código de convite. Abra `/r/<código>` no app web. A primeira imagem leva até ~8 s, porque os samples só têm keyframe a cada 250 frames. Use `--server` para outro endereço de sinalização e `--help` para as opções.
+Na primeira vez, o desktop pergunta qual tela ou janela compartilhar. A escolha fica salva em `~/.local/state/stream-lan/`, e as próximas execuções não perguntam de novo. O host imprime o código de convite: abra `/r/<código>` no app web. A cada 5 s, ele imprime fps, tempo de encode e bitrate. Opções: `--source test` (padrão de teste em vez da tela), `--fps`, `--bitrate` (Mbit/s), `--no-audio`, `--server` e `--help`.
