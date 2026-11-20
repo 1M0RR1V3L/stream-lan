@@ -31,7 +31,11 @@ ctest --test-dir build/linux -C Debug --output-on-failure
 
 The host opens one public room on port 3000: anyone who reaches this machine can open `http://<this machine's address>:3000/r/<code>` and watch. Port 3000 is also Caddy's, so stop Caddy or pass `--port`.
 
-Every run, the desktop's picker asks what to share: one monitor or one application window. Closing it without a choice exits the host. The host prints the invite code and the room link. Every 5 s, it prints fps, encode time, and bitrate.
+Every run, the desktop's picker asks what to share: one monitor or one application window. Closing it without a choice exits the host. The host prints the invite code, the room link, and a local control panel URL (`http://localhost:<port>/control?token=...`). Every 5 s, it prints fps, encode time, and bitrate.
+
+## Control panel
+
+In embedded mode (without `--server`), the host serves a local control panel at the `control panel:` URL printed on startup. It accepts requests only from loopback (`127.0.0.1` or `::1`) carrying the startup token, and lets you pause/resume streaming or reopen the picker (`Choose what to share`) without dropping viewers.
 
 ## Options
 
