@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** One section of the host page: a quiet title, with live status on the right. */
+/** One section of a page: a quiet title, with status on the right. */
 const PanelCard = (props: {
   title: string;
   aside?: ReactNode;

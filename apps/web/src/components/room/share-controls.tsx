@@ -1,12 +1,12 @@
 import { Button } from "@stream-lan/ui/components/button";
 import { Monitor, MonitorOff, MonitorUp } from "lucide-react";
 
+import PanelCard from "@/components/panel-card";
 import { broadcast, useBroadcast } from "@/realtime/hooks";
 import type { BroadcastState } from "@/realtime/host-broadcast";
 import type { CaptureWarning, ShareMode } from "@/realtime/media/capture";
 
 import AudioSource from "./audio-source";
-import PanelCard from "./panel-card";
 import QualityPicker from "./quality-picker";
 
 const MODES: [ShareMode, string, string][] = [

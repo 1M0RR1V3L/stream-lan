@@ -3,11 +3,11 @@ import type { RoomState } from "@stream-lan/shared";
 import { Button } from "@stream-lan/ui/components/button";
 import { X } from "lucide-react";
 
+import PanelCard from "@/components/panel-card";
 import { signaling, useBroadcast } from "@/realtime/hooks";
 import type { Notice } from "@/realtime/state";
 
 import InviteLink from "./invite-link";
-import PanelCard from "./panel-card";
 import PeerName from "./peer-name";
 import { ShareStage, StreamSettings } from "./share-controls";
 
