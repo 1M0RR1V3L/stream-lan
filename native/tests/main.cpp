@@ -9,6 +9,7 @@
 #include "media/audio_chunker.hpp"
 #include "media/h264.hpp"
 #include "media/test_pattern.hpp"
+#include "server/control_auth.hpp"
 #include "signaling/messages.hpp"
 #include "signaling/room.hpp"
 
@@ -250,6 +251,75 @@ void newest_socket_wins() {
   check(repeat.closes.empty() && repeat.to_host.empty(), "hello again on the same socket");
 }
 
+void room_broadcasts_stream_state_changes() {
+  auto room = test_room();
+  room.receive(1, kHello);
+  room.receive(1, kJoin);
+  room.receive(2, kHelloB);
+  room.receive(2, kJoin);
+
+  const auto paused = room.set_stream_state(false);
+  check(paused.frames.size() == 2, "pause broadcasts to every viewer");
+  check(paused.to_host.empty(), "pause needs no host notification");
+  check(paused.frames[0].first == 1 && paused.frames[1].first == 2, "each viewer gets a frame");
+  check(nlohmann::json::parse(paused.frames[0].second) ==
+                nlohmann::json({{"state", "stopped"}, {"type", "stream-state"}}) &&
+            nlohmann::json::parse(paused.frames[1].second) ==
+                nlohmann::json({{"state", "stopped"}, {"type", "stream-state"}}),
+        "pause sends stream-state stopped");
+
+  check(room.set_stream_state(false).frames.empty(), "duplicate pause is a no-op");
+
+  room.receive(
+      3, R"({"type":"hello","clientId":"cli_c","profile":{"nickname":"Cris","color":"#654321"}})");
+  const auto late_join = nlohmann::json::parse(room.receive(3, kJoin).frames.front().second);
+  check(late_join["room"]["streamState"] == "stopped", "room state reports stopped after pause");
+
+  const auto resumed = room.set_stream_state(true);
+  check(resumed.frames.size() == 3, "resume broadcasts to every viewer");
+  check(nlohmann::json::parse(resumed.frames[0].second) ==
+            nlohmann::json({{"state", "sharing"}, {"type", "stream-state"}}),
+        "resume sends stream-state sharing");
+
+  room.receive(
+      4, R"({"type":"hello","clientId":"cli_d","profile":{"nickname":"Dan","color":"#abcdef"}})");
+  const auto after_resume = nlohmann::json::parse(room.receive(4, kJoin).frames.front().second);
+  check(after_resume["room"]["streamState"] == "sharing",
+        "room state reports sharing after resume");
+}
+
+void control_auth_checks_loopback_and_token() {
+  constexpr std::string_view kToken = "secret_token_123";
+
+  // Failure modes: wrong token, non-loopback address, missing token, empty expected token.
+  check(!server::is_control_authorized("127.0.0.1", "token=wrong", "", kToken),
+        "rejects wrong query token");
+  check(!server::is_control_authorized("127.0.0.1", "", "wrong", kToken),
+        "rejects wrong header token");
+  check(!server::is_control_authorized("192.168.1.10", "token=secret_token_123", "", kToken),
+        "rejects non-loopback IPv4");
+  check(!server::is_control_authorized("10.0.0.5", "", "secret_token_123", kToken),
+        "rejects LAN IP with header token");
+  check(!server::is_control_authorized("127.0.0.2", "token=secret_token_123", "", kToken),
+        "rejects non-127.0.0.1 loopback variant");
+  check(!server::is_control_authorized("", "token=secret_token_123", "", kToken),
+        "rejects empty remote address");
+  check(!server::is_control_authorized("127.0.0.1", "", "", kToken), "rejects missing token");
+  check(!server::is_control_authorized("127.0.0.1", "foo=1&not_token=secret_token_123", "", kToken),
+        "rejects missing token when unrelated params match suffix");
+  check(!server::is_control_authorized("127.0.0.1", "token=", "", kToken), "rejects empty token");
+  check(!server::is_control_authorized("127.0.0.1", "token=", "", ""),
+        "rejects empty expected token");
+
+  // Valid cases: IPv4 loopback, IPv6 loopback, query parameter among others, header token.
+  check(server::is_control_authorized("127.0.0.1", "token=secret_token_123", "", kToken),
+        "allows IPv4 loopback with query token");
+  check(server::is_control_authorized("::1", "foo=1&token=secret_token_123&bar=2", "", kToken),
+        "allows IPv6 loopback with query token among params");
+  check(server::is_control_authorized("127.0.0.1", "", "secret_token_123", kToken),
+        "allows IPv4 loopback with header token");
+}
+
 }  // namespace
 
 int main() {
@@ -264,6 +334,8 @@ int main() {
   room_refuses_what_the_server_refuses();
   room_tells_the_host_and_the_viewers();
   newest_socket_wins();
+  room_broadcasts_stream_state_changes();
+  control_auth_checks_loopback_and_token();
 
   std::cout << (failures == 0 ? "all checks passed\n" : "checks failed\n");
 
