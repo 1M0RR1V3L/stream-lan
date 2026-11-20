@@ -11,8 +11,10 @@ export default defineConfig({
     tailwindcss(),
   ],
   resolve: { tsconfigPaths: true },
-  // In production Caddy routes /ws; in dev Vite stands in for it.
+  // In production Caddy routes /ws; in dev Vite stands in for it. Every interface, so
+  // friends on the LAN or ZeroTier can open the dev server too.
   server: {
+    host: true,
     proxy: { "/ws": { target: "ws://127.0.0.1:3001", ws: true } },
   },
 });
