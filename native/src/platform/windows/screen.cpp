@@ -4,6 +4,7 @@ extern "C" {
 }
 
 #include <windows.h>
+
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
 
@@ -149,7 +150,8 @@ class DuplicationCapture final : public Capture {
   // monitor faster than the stream never drops the last change before a still screen.
   void collect(steady_clock::time_point due) {
     do {
-      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(due - steady_clock::now());
+      const auto left =
+          std::chrono::duration_cast<std::chrono::milliseconds>(due - steady_clock::now());
       DXGI_OUTDUPL_FRAME_INFO info{};
       ComPtr<IDXGIResource> resource;
       const HRESULT result = duplication_->AcquireNextFrame(

@@ -41,7 +41,8 @@ constexpr std::string_view kUsage =
     "                      test: a pattern from memory; test-gpu: the same from GPU memory\n"
     "  --fps <n>           capture and encode rate (default 60)\n"
     "  --bitrate <mbit>    video bitrate in Mbit/s (default 20)\n"
-    "  --slices <n>        slices per frame, so the encoder can work on them in parallel (default 1)\n"
+    "  --slices <n>        slices per frame, so the encoder can work on them in parallel (default "
+    "1)\n"
     "  --no-audio          leave system audio out\n";
 
 bool parse_number(std::string_view text, int& out) {
@@ -88,7 +89,7 @@ bool parse(std::span<char*> args, Arguments& out) {
 }
 
 std::unique_ptr<stream_lan::platform::Capture> open_screen(const Arguments& arguments,
-                                                          stream_lan::VideoPipeline& video) {
+                                                           stream_lan::VideoPipeline& video) {
   namespace platform = stream_lan::platform;
   const auto on_frame = [&video](const platform::RawFrame& frame) { video.on_frame(frame); };
   const bool gpu_frames = video.reads_gpu_frames();

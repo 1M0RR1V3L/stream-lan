@@ -13,7 +13,8 @@ class PipeWireStream {
   explicit PipeWireStream(const char* name) {
     pw_init(nullptr, nullptr);
     loop_ = pw_thread_loop_new(name, nullptr);
-    context_ = loop_ != nullptr ? pw_context_new(pw_thread_loop_get_loop(loop_), nullptr, 0) : nullptr;
+    context_ =
+        loop_ != nullptr ? pw_context_new(pw_thread_loop_get_loop(loop_), nullptr, 0) : nullptr;
 
     if (context_ == nullptr || pw_thread_loop_start(loop_) < 0) {
       throw std::runtime_error("PipeWire is not available");

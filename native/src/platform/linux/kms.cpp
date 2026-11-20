@@ -1,7 +1,7 @@
+#include <drm_fourcc.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <xf86drm.h>
-#include <drm_fourcc.h>
 #include <xf86drmMode.h>
 
 #include <cstring>
@@ -111,9 +111,9 @@ class KmsCapture final : public Capture {
         std::cerr << "video frame dropped: " << error.what() << '\n';
       }
 
-      std::this_thread::sleep_until(
-          start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                      interval * static_cast<double>(tick)));
+      std::this_thread::sleep_until(start +
+                                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                        interval * static_cast<double>(tick)));
     }
   }
 
@@ -137,7 +137,8 @@ class KmsCapture final : public Capture {
         close(*value);
       }
     });
-    DmaBuf dmabuf{fd, fb->pixel_format,
+    DmaBuf dmabuf{fd,
+                  fb->pixel_format,
                   (fb->flags & DRM_MODE_FB_MODIFIERS) != 0 ? fb->modifier : DRM_FORMAT_MOD_INVALID,
                   {},
                   0};

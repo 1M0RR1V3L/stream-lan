@@ -70,9 +70,9 @@ class VaImporter final : public FrameImporter {
         imports_(frames_on(device, AV_PIX_FMT_BGR0, width, height, 0)) {
     check_va(vaCreateConfig(display_, VAProfileNone, VAEntrypointVideoProc, nullptr, 0, &config_),
              "VA video processor");
-    check_va(vaCreateContext(display_, config_, width, height, VA_PROGRESSIVE, nullptr, 0,
-                             &context_),
-             "VA video processor");
+    check_va(
+        vaCreateContext(display_, config_, width, height, VA_PROGRESSIVE, nullptr, 0, &context_),
+        "VA video processor");
   }
 
   ~VaImporter() override {
@@ -107,8 +107,9 @@ class VaImporter final : public FrameImporter {
     drm->format = AV_PIX_FMT_DRM_PRIME;
     drm->width = frame.width;
     drm->height = frame.height;
-    drm->buf[0] = av_buffer_create(reinterpret_cast<std::uint8_t*>(&descriptor), sizeof(descriptor),
-                                   [](void*, std::uint8_t*) {}, nullptr, 0);
+    drm->buf[0] = av_buffer_create(
+        reinterpret_cast<std::uint8_t*>(&descriptor), sizeof(descriptor),
+        [](void*, std::uint8_t*) {}, nullptr, 0);
     drm->data[0] = drm->buf[0]->data;
 
     AVFrame* rgb = av_frame_alloc();
@@ -171,8 +172,9 @@ class GpuTestPattern final : public Capture {
     check(av_hwdevice_ctx_create(&device_, AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0),
           "VA-API device");
     frames_ = frames_on(device_, AV_PIX_FMT_BGR0, width, height, 2);
-    thread_ = std::jthread([this, width, height, fps, on_frame = std::move(on_frame)](
-                               const std::stop_token& stop) { run(stop, width, height, fps, on_frame); });
+    thread_ =
+        std::jthread([this, width, height, fps, on_frame = std::move(on_frame)](
+                         const std::stop_token& stop) { run(stop, width, height, fps, on_frame); });
   }
 
   ~GpuTestPattern() override {
@@ -185,7 +187,8 @@ class GpuTestPattern final : public Capture {
  private:
   void run(const std::stop_token& stop, int width, int height, int fps, const OnFrame& on_frame) {
     const auto stride = width * 4;
-    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+    std::vector<std::byte> pixels(static_cast<std::size_t>(stride) *
+                                  static_cast<std::size_t>(height));
     const auto interval = std::chrono::duration<double>(1.0 / fps);
     const auto start = std::chrono::steady_clock::now();
 
@@ -197,9 +200,9 @@ class GpuTestPattern final : public Capture {
         std::cerr << "video frame dropped: " << error.what() << '\n';
       }
 
-      std::this_thread::sleep_until(
-          start + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                      interval * static_cast<double>(tick + 1)));
+      std::this_thread::sleep_until(start +
+                                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                        interval * static_cast<double>(tick + 1)));
     }
   }
 
@@ -222,12 +225,16 @@ class GpuTestPattern final : public Capture {
     if (ready) {
       const auto* descriptor = reinterpret_cast<const AVDRMFrameDescriptor*>(drm->data[0]);
       const auto& layer = descriptor->layers[0];
-      DmaBuf dmabuf{descriptor->objects[0].fd, layer.format, descriptor->objects[0].format_modifier,
-                    {}, layer.nb_planes};
+      DmaBuf dmabuf{descriptor->objects[0].fd,
+                    layer.format,
+                    descriptor->objects[0].format_modifier,
+                    {},
+                    layer.nb_planes};
 
       for (int i = 0; i < layer.nb_planes && i < 4; ++i) {
-        dmabuf.planes[static_cast<std::size_t>(i)] = {static_cast<std::uint32_t>(layer.planes[i].offset),
-                                                      static_cast<std::uint32_t>(layer.planes[i].pitch)};
+        dmabuf.planes[static_cast<std::size_t>(i)] = {
+            static_cast<std::uint32_t>(layer.planes[i].offset),
+            static_cast<std::uint32_t>(layer.planes[i].pitch)};
       }
 
       on_frame({nullptr, width, height, stride, PixelFormat::Bgrx, std::chrono::steady_clock::now(),

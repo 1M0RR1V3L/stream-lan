@@ -19,7 +19,8 @@ class AudioChunker {
   void push(std::span<const float> samples, OnFrame&& on_frame) {
     while (!samples.empty()) {
       const std::size_t take = std::min(frame_samples_ - pending_.size(), samples.size());
-      pending_.insert(pending_.end(), samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(take));
+      pending_.insert(pending_.end(), samples.begin(),
+                      samples.begin() + static_cast<std::ptrdiff_t>(take));
       samples = samples.subspan(take);
 
       if (pending_.size() == frame_samples_) {

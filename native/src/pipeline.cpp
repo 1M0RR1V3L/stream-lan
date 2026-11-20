@@ -32,7 +32,8 @@ VideoPipeline::VideoPipeline(Host& host, int fps, std::int64_t bitrate, int slic
       media::VideoSettings{kProbeWidth, kProbeHeight, fps_, bitrate_, slices_},
       platform::h264_encoders());
   gpu_frames_ = encoder_->reads_gpu_frames();
-  std::cout << "video encoder: " << encoder_->name() << (gpu_frames_ ? " (GPU frames)" : "") << '\n';
+  std::cout << "video encoder: " << encoder_->name() << (gpu_frames_ ? " (GPU frames)" : "")
+            << '\n';
   refresher_ = std::jthread([this](const std::stop_token& stop) { refresh(stop); });
 }
 
@@ -68,8 +69,8 @@ void VideoPipeline::on_frame(const platform::RawFrame& frame) {
     encoder_ = std::make_unique<media::VideoEncoder>(
         media::VideoSettings{frame.width, frame.height, fps_, bitrate_, slices_, frame.device},
         platform::h264_encoders());
-    std::cout << "video encoder: " << encoder_->name() << ' ' << frame.width << 'x'
-              << frame.height << '\n';
+    std::cout << "video encoder: " << encoder_->name() << ' ' << frame.width << 'x' << frame.height
+              << '\n';
   }
 
   const duration<double> at = frame.captured - host_.started();
@@ -131,8 +132,8 @@ void VideoPipeline::report(steady_clock::time_point now) {
 
   std::cout << std::fixed << std::setprecision(1) << "video: " << frames_ / window.count()
             << " fps, encode " << 1000.0 * encoding_.count() / frames_ << " ms/frame, "
-            << static_cast<double>(bytes_) * 8.0 / window.count() / 1e6 << " Mbit/s, "
-            << skipped_ << " unchanged frames skipped\n";
+            << static_cast<double>(bytes_) * 8.0 / window.count() / 1e6 << " Mbit/s, " << skipped_
+            << " unchanged frames skipped\n";
   window_start_ = now;
   frames_ = 0;
   bytes_ = 0;
@@ -164,7 +165,8 @@ void AudioPipeline::on_samples(std::span<const float> samples) {
 TestPattern::TestPattern(int width, int height, int fps, platform::OnFrame on_frame)
     : thread_([=](const std::stop_token& stop) {
         const auto stride = width * 4;
-        std::vector<std::byte> pixels(static_cast<std::size_t>(stride) * static_cast<std::size_t>(height));
+        std::vector<std::byte> pixels(static_cast<std::size_t>(stride) *
+                                      static_cast<std::size_t>(height));
         const auto interval = duration<double>(1.0 / fps);
         const auto start = steady_clock::now();
 
@@ -176,8 +178,8 @@ TestPattern::TestPattern(int width, int height, int fps, platform::OnFrame on_fr
           } catch (const std::exception& error) {
             std::cerr << "video frame dropped: " << error.what() << '\n';
           }
-          std::this_thread::sleep_until(
-              start + std::chrono::duration_cast<steady_clock::duration>(interval * static_cast<double>(tick + 1)));
+          std::this_thread::sleep_until(start + std::chrono::duration_cast<steady_clock::duration>(
+                                                    interval * static_cast<double>(tick + 1)));
         }
       }) {}
 

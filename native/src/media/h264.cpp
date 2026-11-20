@@ -19,8 +19,8 @@ std::vector<std::uint8_t> nal_types(std::span<const std::byte> access_unit) {
   for (std::size_t i = 0; i + 3 < size; ++i) {
     if (access_unit[i] == std::byte{0} && access_unit[i + 1] == std::byte{0} &&
         access_unit[i + 2] == std::byte{1}) {
-      types.push_back(static_cast<std::uint8_t>(std::to_integer<std::uint8_t>(access_unit[i + 3]) &
-                                                kTypeMask));
+      types.push_back(
+          static_cast<std::uint8_t>(std::to_integer<std::uint8_t>(access_unit[i + 3]) & kTypeMask));
       i += 2;
     }
   }

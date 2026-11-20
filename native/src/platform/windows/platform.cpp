@@ -4,6 +4,7 @@ extern "C" {
 }
 
 #include <windows.h>
+
 #include <avrt.h>
 #include <d3d11.h>
 #include <timeapi.h>
@@ -80,9 +81,9 @@ class D3d11Importer final : public FrameImporter {
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
     stream.pInputSurface = input_view(source);
-    ID3D11VideoProcessorOutputView* output = output_view(
-        reinterpret_cast<ID3D11Texture2D*>(surface->data[0]),
-        static_cast<UINT>(reinterpret_cast<std::intptr_t>(surface->data[1])));
+    ID3D11VideoProcessorOutputView* output =
+        output_view(reinterpret_cast<ID3D11Texture2D*>(surface->data[0]),
+                    static_cast<UINT>(reinterpret_cast<std::intptr_t>(surface->data[1])));
 
     const DeviceLock lock(device_);
     check(device_->video_context->VideoProcessorBlt(processor_.Get(), output, 0, 1, &stream),
@@ -158,8 +159,7 @@ void prepare_surfaces(AVBufferRef* frames) {
 }
 
 std::unique_ptr<FrameImporter> frame_importer(AVBufferRef* device, int width, int height) {
-  if (reinterpret_cast<const AVHWDeviceContext*>(device->data)->type !=
-      AV_HWDEVICE_TYPE_D3D11VA) {
+  if (reinterpret_cast<const AVHWDeviceContext*>(device->data)->type != AV_HWDEVICE_TYPE_D3D11VA) {
     return nullptr;
   }
 

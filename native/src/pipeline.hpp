@@ -4,9 +4,9 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <vector>
 #include <optional>
 #include <thread>
+#include <vector>
 
 #include "host.hpp"
 #include "media/audio_chunker.hpp"

@@ -68,8 +68,9 @@ void rejects_what_it_cannot_use() {
   check(!signaling::parse_server_message("[]"), "not an object");
   check(!signaling::parse_server_message(R"({"type":"host-returned"})"), "ignored type");
   check(!signaling::parse_server_message(R"({"type":"peer-left"})"), "missing peerId");
-  check(!signaling::parse_server_message(R"({"type":"signal","from":"peer_a","data":{"kind":"x"}})"),
-        "unknown signal kind");
+  check(
+      !signaling::parse_server_message(R"({"type":"signal","from":"peer_a","data":{"kind":"x"}})"),
+      "unknown signal kind");
 }
 
 void builds_frames_the_server_accepts() {
@@ -101,7 +102,9 @@ void finds_keyframes_in_annex_b() {
 void regroups_audio_into_fixed_frames() {
   media::AudioChunker chunker(4);
   std::vector<std::vector<float>> frames;
-  const auto collect = [&](std::span<const float> frame) { frames.emplace_back(frame.begin(), frame.end()); };
+  const auto collect = [&](std::span<const float> frame) {
+    frames.emplace_back(frame.begin(), frame.end());
+  };
 
   const std::vector<float> first{1, 2, 3};
   const std::vector<float> second{4, 5, 6, 7, 8, 9};
@@ -112,7 +115,8 @@ void regroups_audio_into_fixed_frames() {
             frames[1] == std::vector<float>{5, 6, 7, 8},
         "frames keep order across pushes");
   chunker.push(std::vector<float>{10, 11, 12}, collect);
-  check(frames.size() == 3 && frames[2] == std::vector<float>{9, 10, 11, 12}, "remainder carries over");
+  check(frames.size() == 3 && frames[2] == std::vector<float>{9, 10, 11, 12},
+        "remainder carries over");
 }
 
 void moves_the_test_pattern() {

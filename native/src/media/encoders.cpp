@@ -145,8 +145,9 @@ bool VideoEncoder::open(const VideoSettings& settings, const platform::EncoderCh
       return false;
     }
 
-    const auto* shared =
-        settings.device != nullptr ? reinterpret_cast<const AVHWDeviceContext*>(settings.device->data) : nullptr;
+    const auto* shared = settings.device != nullptr
+                             ? reinterpret_cast<const AVHWDeviceContext*>(settings.device->data)
+                             : nullptr;
 
     if (shared != nullptr && shared->type == type) {
       device_ = av_buffer_ref(settings.device);

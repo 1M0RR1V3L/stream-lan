@@ -45,7 +45,9 @@ pw_stream_flags capture_flags() {
 class ScreenCapture final : public Capture {
  public:
   ScreenCapture(int fps, bool gpu_frames, OnFrame on_frame)
-      : session_(portal::Session::open()), on_frame_(std::move(on_frame)), pipewire_("stream-lan-screen") {
+      : session_(portal::Session::open()),
+        on_frame_(std::move(on_frame)),
+        pipewire_("stream-lan-screen") {
     static const pw_stream_events events = [] {
       pw_stream_events value{};
       value.version = PW_VERSION_STREAM_EVENTS;
@@ -59,10 +61,10 @@ class ScreenCapture final : public Capture {
 
     try {
       pipewire_.connect(session_->take_pipewire_fd());
-      pipewire_.set_stream(pw_stream_new(
-          pipewire_.core(), "stream-lan-screen",
-          pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY, "Capture",
-                            PW_KEY_MEDIA_ROLE, "Screen", nullptr)));
+      pipewire_.set_stream(
+          pw_stream_new(pipewire_.core(), "stream-lan-screen",
+                        pw_properties_new(PW_KEY_MEDIA_TYPE, "Video", PW_KEY_MEDIA_CATEGORY,
+                                          "Capture", PW_KEY_MEDIA_ROLE, "Screen", nullptr)));
       pw_stream_add_listener(pipewire_.stream(), &pipewire_.listener(), &events, this);
 
       std::array<std::uint8_t, kPodBuffer> buffer{};

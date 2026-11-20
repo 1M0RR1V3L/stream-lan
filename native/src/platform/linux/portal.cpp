@@ -45,8 +45,7 @@ void append_value(sd_bus_message* message, const Value& value) {
   } else if (const auto* number = std::get_if<std::uint32_t>(&value)) {
     check(sd_bus_message_append(message, "v", "u", *number), "portal option");
   } else {
-    check(sd_bus_message_append(message, "v", "b", std::get<bool>(value) ? 1 : 0),
-          "portal option");
+    check(sd_bus_message_append(message, "v", "b", std::get<bool>(value) ? 1 : 0), "portal option");
   }
 }
 
@@ -125,10 +124,10 @@ std::uint32_t read_first_node(sd_bus_message* message) {
 std::filesystem::path token_file() {
   const char* state = std::getenv("XDG_STATE_HOME");
   const char* home = std::getenv("HOME");
-  const std::filesystem::path base = state != nullptr && state[0] != '\0'
-                                         ? std::filesystem::path(state)
-                                         : std::filesystem::path(home != nullptr ? home : ".") /
-                                               ".local" / "state";
+  const std::filesystem::path base =
+      state != nullptr && state[0] != '\0'
+          ? std::filesystem::path(state)
+          : std::filesystem::path(home != nullptr ? home : ".") / ".local" / "state";
 
   return base / "stream-lan" / "screencast-restore-token";
 }
@@ -147,9 +146,8 @@ void save_token(const std::string& token) {
   std::filesystem::create_directories(path.parent_path(), ignored);
   std::ofstream(path, std::ios::trunc) << token << '\n';
   // The token lets this user's host skip the picker, so nobody else should read it.
-  std::filesystem::permissions(path, std::filesystem::perms::owner_read |
-                                         std::filesystem::perms::owner_write,
-                               ignored);
+  std::filesystem::permissions(
+      path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ignored);
 }
 
 struct Pending {
@@ -193,15 +191,16 @@ class Bus {
   std::uint32_t property(const char* name) {
     std::uint32_t value = 0;
     sd_bus_error error = SD_BUS_ERROR_NULL;
-    const int result =
-        sd_bus_get_property_trivial(bus_, kDestination, kDesktop, kScreenCast, name, &error, 'u',
-                                    &value);
+    const int result = sd_bus_get_property_trivial(bus_, kDestination, kDesktop, kScreenCast, name,
+                                                   &error, 'u', &value);
     sd_bus_error_free(&error);
 
     return result < 0 ? 0 : value;
   }
 
-  std::string token() { return "stream_lan_" + std::to_string(getpid()) + "_" + std::to_string(++count_); }
+  std::string token() {
+    return "stream_lan_" + std::to_string(getpid()) + "_" + std::to_string(++count_);
+  }
 
   // Calls a ScreenCast method that answers through a Request object, and waits for it.
   void request(const char* method, const std::string& token,
@@ -242,9 +241,9 @@ class Bus {
   sd_bus_message* call(const char* method,
                        const std::function<void(sd_bus_message*)>& append_arguments) {
     sd_bus_message* message = nullptr;
-    check(sd_bus_message_new_method_call(bus_, &message, kDestination, kDesktop, kScreenCast,
-                                         method),
-          method);
+    check(
+        sd_bus_message_new_method_call(bus_, &message, kDestination, kDesktop, kScreenCast, method),
+        method);
     const std::unique_ptr<sd_bus_message, decltype(&sd_bus_message_unref)> owned(
         message, sd_bus_message_unref);
     append_arguments(message);
@@ -256,8 +255,8 @@ class Bus {
     sd_bus_error_free(&error);
 
     if (result < 0) {
-      throw std::runtime_error(std::string(method) + " failed: " +
-                               (reason.empty() ? std::strerror(-result) : reason));
+      throw std::runtime_error(std::string(method) +
+                               " failed: " + (reason.empty() ? std::strerror(-result) : reason));
     }
 
     return reply;
@@ -284,29 +283,31 @@ std::unique_ptr<Session> Session::open() {
   }
 
   auto token = bus.token();
-  bus.request("CreateSession", token,
-              [&](sd_bus_message* m) {
-                append_options(m, {{"handle_token", token}, {"session_handle_token", bus.token()}});
-              },
-              [&](sd_bus_message* m) {
-                for_each_result(m, [&](std::string_view key, sd_bus_message* value) {
-                  if (key != "session_handle") {
-                    return false;
-                  }
-                  session->handle_ = read_text(value);
-                  return true;
-                });
-              });
+  bus.request(
+      "CreateSession", token,
+      [&](sd_bus_message* m) {
+        append_options(m, {{"handle_token", token}, {"session_handle_token", bus.token()}});
+      },
+      [&](sd_bus_message* m) {
+        for_each_result(m, [&](std::string_view key, sd_bus_message* value) {
+          if (key != "session_handle") {
+            return false;
+          }
+          session->handle_ = read_text(value);
+          return true;
+        });
+      });
 
   if (session->handle_.empty()) {
     throw std::runtime_error("the portal returned no session");
   }
 
   token = bus.token();
-  Options select = {{"handle_token", token},
-                    {"types", kMonitorOrWindow},
-                    {"multiple", false},
-                    {"cursor_mode", (cursors & kCursorEmbedded) != 0 ? kCursorEmbedded : kCursorHidden}};
+  Options select = {
+      {"handle_token", token},
+      {"types", kMonitorOrWindow},
+      {"multiple", false},
+      {"cursor_mode", (cursors & kCursorEmbedded) != 0 ? kCursorEmbedded : kCursorHidden}};
 
   // Restoring a picked source arrived in version 4 of the interface.
   if (version >= 4) {
@@ -316,33 +317,35 @@ std::unique_ptr<Session> Session::open() {
     }
   }
 
-  bus.request("SelectSources", token,
-              [&](sd_bus_message* m) {
-                check(sd_bus_message_append(m, "o", session->handle_.c_str()), "SelectSources");
-                append_options(m, select);
-              },
-              nullptr);
+  bus.request(
+      "SelectSources", token,
+      [&](sd_bus_message* m) {
+        check(sd_bus_message_append(m, "o", session->handle_.c_str()), "SelectSources");
+        append_options(m, select);
+      },
+      nullptr);
 
   token = bus.token();
   std::string restore;
-  bus.request("Start", token,
-              [&](sd_bus_message* m) {
-                check(sd_bus_message_append(m, "os", session->handle_.c_str(), ""), "Start");
-                append_options(m, {{"handle_token", token}});
-              },
-              [&](sd_bus_message* m) {
-                for_each_result(m, [&](std::string_view key, sd_bus_message* value) {
-                  if (key == "streams") {
-                    session->node_id_ = read_first_node(value);
-                    return true;
-                  }
-                  if (key == "restore_token") {
-                    restore = read_text(value);
-                    return true;
-                  }
-                  return false;
-                });
-              });
+  bus.request(
+      "Start", token,
+      [&](sd_bus_message* m) {
+        check(sd_bus_message_append(m, "os", session->handle_.c_str(), ""), "Start");
+        append_options(m, {{"handle_token", token}});
+      },
+      [&](sd_bus_message* m) {
+        for_each_result(m, [&](std::string_view key, sd_bus_message* value) {
+          if (key == "streams") {
+            session->node_id_ = read_first_node(value);
+            return true;
+          }
+          if (key == "restore_token") {
+            restore = read_text(value);
+            return true;
+          }
+          return false;
+        });
+      });
 
   if (!restore.empty()) {
     save_token(restore);

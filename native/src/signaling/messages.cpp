@@ -156,7 +156,9 @@ std::string hello(std::string_view client_id, const Profile& profile) {
       .dump();
 }
 
-std::string create_room() { return json{{"type", "create-room"}, {"visibility", "unlisted"}}.dump(); }
+std::string create_room() {
+  return json{{"type", "create-room"}, {"visibility", "unlisted"}}.dump();
+}
 
 std::string stream_state(bool sharing) {
   return json{{"state", sharing ? "sharing" : "stopped"}, {"type", "stream-state"}}.dump();

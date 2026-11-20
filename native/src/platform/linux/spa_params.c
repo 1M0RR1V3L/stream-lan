@@ -1,10 +1,10 @@
 #include "platform/linux/spa_params.h"
 
-#include <spa/param/audio/format-utils.h>
 #include <spa/buffer/buffer.h>
 #include <spa/buffer/meta.h>
-#include <spa/param/param.h>
+#include <spa/param/audio/format-utils.h>
 #include <spa/param/buffers.h>
+#include <spa/param/param.h>
 #include <spa/param/video/format-utils.h>
 
 const struct spa_pod* stream_lan_video_format(struct spa_pod_builder* builder, uint32_t fps) {
@@ -20,8 +20,8 @@ const struct spa_pod* stream_lan_video_format(struct spa_pod_builder* builder, u
       builder, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat, SPA_FORMAT_mediaType,
       SPA_POD_Id(SPA_MEDIA_TYPE_video), SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
       SPA_FORMAT_VIDEO_format,
-      SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx,
-                             SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
+      SPA_POD_CHOICE_ENUM_Id(5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRA,
+                             SPA_VIDEO_FORMAT_RGBx, SPA_VIDEO_FORMAT_RGBA),
       SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&size, &min_size, &max_size),
       SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&rate, &min_rate, &max_rate));
 }
@@ -43,16 +43,16 @@ const struct spa_pod* stream_lan_video_format_dmabuf(struct spa_pod_builder* bui
   // A mandatory modifier makes the producer pick this entry only if it can export DMA-BUFs.
   spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
   spa_pod_builder_long(builder, (int64_t)modifier);
-  spa_pod_builder_add(builder, SPA_FORMAT_VIDEO_size,
-                      SPA_POD_CHOICE_RANGE_Rectangle(&size, &min_size, &max_size),
-                      SPA_FORMAT_VIDEO_framerate,
-                      SPA_POD_CHOICE_RANGE_Fraction(&rate, &min_rate, &max_rate), 0);
+  spa_pod_builder_add(
+      builder, SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&size, &min_size, &max_size),
+      SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&rate, &min_rate, &max_rate), 0);
 
   return spa_pod_builder_pop(builder, &frame);
 }
 
 const struct spa_pod* stream_lan_video_buffers(struct spa_pod_builder* builder, int dmabuf) {
-  const int types = dmabuf ? (1 << SPA_DATA_DmaBuf) : ((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd));
+  const int types =
+      dmabuf ? (1 << SPA_DATA_DmaBuf) : ((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd));
 
   return spa_pod_builder_add_object(builder, SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
                                     SPA_PARAM_BUFFERS_dataType, SPA_POD_Int(types));
@@ -61,10 +61,10 @@ const struct spa_pod* stream_lan_video_buffers(struct spa_pod_builder* builder, 
 const struct spa_pod* stream_lan_video_damage(struct spa_pod_builder* builder) {
   const int region = (int)sizeof(struct spa_meta_region);
 
-  return spa_pod_builder_add_object(
-      builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type,
-      SPA_POD_Id(SPA_META_VideoDamage), SPA_PARAM_META_size,
-      SPA_POD_CHOICE_RANGE_Int(region * 16, region, region * 16));
+  return spa_pod_builder_add_object(builder, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+                                    SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage),
+                                    SPA_PARAM_META_size,
+                                    SPA_POD_CHOICE_RANGE_Int(region * 16, region, region * 16));
 }
 
 int stream_lan_frame_changed(struct spa_buffer* buffer) {

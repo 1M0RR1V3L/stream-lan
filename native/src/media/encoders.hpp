@@ -45,8 +45,7 @@ class VideoEncoder {
   bool uses_device(const AVBufferRef* device) const;
 
   // Returns the Annex B access units the encoder produced for this frame, often one.
-  std::vector<Bytes> encode(const platform::RawFrame& frame, std::int64_t pts_90khz,
-                            bool keyframe);
+  std::vector<Bytes> encode(const platform::RawFrame& frame, std::int64_t pts_90khz, bool keyframe);
   // Encodes the last frame again: a static screen sends nothing, but a new viewer still
   // needs a keyframe of it.
   std::vector<Bytes> repeat(std::int64_t pts_90khz, bool keyframe);

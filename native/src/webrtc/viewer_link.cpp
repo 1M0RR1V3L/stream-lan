@@ -102,8 +102,8 @@ void ViewerLink::receive(const signaling::SignalData& data) {
 
     // An empty line is the browser's end-of-candidates marker.
     if (!candidate.candidate.empty()) {
-      connection_->addRemoteCandidate(rtc::Candidate(
-          candidate.candidate, candidate.mid.empty() ? kFirstMid : candidate.mid));
+      connection_->addRemoteCandidate(
+          rtc::Candidate(candidate.candidate, candidate.mid.empty() ? kFirstMid : candidate.mid));
     }
   } catch (const std::exception& error) {
     // An mDNS name that does not resolve here lands in this catch; the viewer's

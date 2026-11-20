@@ -70,8 +70,8 @@ class AudioCapture final : public Capture {
     const spa_data& plane = buffer->buffer->datas[0];
 
     if (plane.data != nullptr && plane.chunk->size > 0) {
-      const auto* samples = reinterpret_cast<const float*>(static_cast<const std::byte*>(plane.data) +
-                                                           plane.chunk->offset);
+      const auto* samples = reinterpret_cast<const float*>(
+          static_cast<const std::byte*>(plane.data) + plane.chunk->offset);
       const std::size_t count = plane.chunk->size / sizeof(float) / kStereo * kStereo;
 
       try {

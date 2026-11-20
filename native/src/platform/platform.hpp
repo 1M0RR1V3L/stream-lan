@@ -73,8 +73,7 @@ std::unique_ptr<Capture> capture_screen(int fps, bool gpu_frames, OnFrame on_fra
 std::unique_ptr<Capture> capture_screen_direct(int fps, bool gpu_frames, OnFrame on_frame);
 std::unique_ptr<Capture> capture_system_audio(OnAudio on_audio);
 // A generated picture delivered the way real GPU capture delivers it, to test that path.
-std::unique_ptr<Capture> capture_gpu_test_pattern(int width, int height, int fps,
-                                                  OnFrame on_frame);
+std::unique_ptr<Capture> capture_gpu_test_pattern(int width, int height, int fps, OnFrame on_frame);
 
 // An FFmpeg encoder name and, when it reads GPU surfaces, the FFmpeg device type.
 struct EncoderChoice {

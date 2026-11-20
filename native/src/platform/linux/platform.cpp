@@ -1,11 +1,11 @@
+#include "platform/platform.hpp"
+
 #include <systemd/sd-bus.h>
 #include <unistd.h>
 
 #include <array>
 #include <cstdint>
 #include <iostream>
-
-#include "platform/platform.hpp"
 
 namespace stream_lan::platform {
 
@@ -42,10 +42,10 @@ void raise_thread_priority() {
   }
 
   sd_bus_error error = SD_BUS_ERROR_NULL;
-  const int result = sd_bus_call_method(
-      bus, "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1",
-      "org.freedesktop.RealtimeKit1", "MakeThreadHighPriority", &error, nullptr, "ti",
-      static_cast<std::uint64_t>(gettid()), kNice);
+  const int result =
+      sd_bus_call_method(bus, "org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1",
+                         "org.freedesktop.RealtimeKit1", "MakeThreadHighPriority", &error, nullptr,
+                         "ti", static_cast<std::uint64_t>(gettid()), kNice);
 
   if (result < 0) {
     std::cerr << "thread priority unchanged: "

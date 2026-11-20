@@ -1,4 +1,5 @@
 #include <windows.h>
+
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
@@ -33,9 +34,9 @@ class LoopbackCapture final : public Capture {
  public:
   explicit LoopbackCapture(OnAudio on_audio) : on_audio_(std::move(on_audio)) {
     ComPtr<IMMDeviceEnumerator> devices;
-    check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-                           IID_PPV_ARGS(&devices)),
-          "audio devices");
+    check(
+        CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)),
+        "audio devices");
     ComPtr<IMMDevice> speakers;
     check(devices->GetDefaultAudioEndpoint(eRender, eConsole, &speakers), "default speakers");
     check(speakers->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
