@@ -1,95 +1,87 @@
 import { formatInviteCode } from "@stream-lan/shared";
 import type { RoomState } from "@stream-lan/shared";
-import { Button, buttonVariants } from "@stream-lan/ui/components/button";
-import { Link } from "@tanstack/react-router";
+import { Button } from "@stream-lan/ui/components/button";
+import { X } from "lucide-react";
 
 import { signaling, useBroadcast } from "@/realtime/hooks";
 import type { Notice } from "@/realtime/state";
 
 import InviteLink from "./invite-link";
+import PanelCard from "./panel-card";
 import PeerName from "./peer-name";
-import ShareControls from "./share-controls";
+import { ShareStage, StreamSettings } from "./share-controls";
 
 const ViewerList = (props: { room: RoomState }) => {
   const { viewers, maxViewers } = props.room;
   const { peers } = useBroadcast();
 
   return (
-    <div className="flex flex-col gap-2">
-      <h2 className="text-sm font-semibold">
-        Watching ({viewers.length}/{maxViewers})
-      </h2>
+    <PanelCard
+      title="Watching"
+      aside={
+        <span className="text-muted-foreground font-mono text-xs">
+          {viewers.length}/{maxViewers}
+        </span>
+      }
+    >
       {viewers.length === 0 ? (
         <p className="text-muted-foreground text-xs">
           Nobody yet. Send the link to your friends.
         </p>
       ) : (
-        <ul className="flex flex-col divide-y border">
+        <ul className="-mx-4 flex flex-col">
           {viewers.map((viewer) => (
             <li
               key={viewer.peerId}
-              className="flex items-center justify-between p-2 text-xs"
+              className="flex items-center gap-2 px-4 py-1.5 text-xs"
             >
-              <PeerName peer={viewer} />
-              <span className="text-muted-foreground ml-auto px-2">
+              <span className="min-w-0 flex-1 truncate">
+                <PeerName peer={viewer} />
+              </span>
+              <span className="text-muted-foreground">
                 {peers[viewer.peerId] ?? "new"}
               </span>
               <Button
                 variant="ghost"
-                size="sm"
+                size="icon-sm"
+                aria-label={`Remove ${viewer.profile.nickname}`}
                 onClick={() => {
                   signaling.kick(viewer.peerId);
                 }}
               >
-                Remove
+                <X />
               </Button>
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </PanelCard>
   );
 };
 
+/** The capture leads; setup sits under it and the audience beside it. */
 const HostPanel = (props: { room: RoomState; notice: Notice | undefined }) => {
   const display = formatInviteCode(props.room.inviteCode);
 
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="font-mono text-2xl font-semibold tracking-widest">
-          {display}
-        </h1>
-        <span className="text-muted-foreground text-xs">
-          {props.room.visibility === "listed" ? "Public" : "Private"}
-          {props.room.hasPassword ? " · password" : ""}
-        </span>
-      </div>
-
-      <InviteLink path={`/r/${display}`} />
-
-      <ShareControls />
-
-      <ViewerList room={props.room} />
-
       {props.notice?.kind === "error" ? (
         <p role="alert" className="text-destructive text-xs">
           {props.notice.message}
         </p>
       ) : null}
-
-      <Link
-        to="/"
-        onClick={() => {
-          signaling.leaveRoom();
-        }}
-        className={buttonVariants({
-          className: "self-start",
-          variant: "destructive",
-        })}
-      >
-        End room
-      </Link>
+      <div className="grid items-start gap-4 lg:grid-cols-[1fr_20rem]">
+        <div className="flex flex-col gap-4">
+          <ShareStage />
+          <StreamSettings />
+        </div>
+        <div className="flex flex-col gap-4">
+          <PanelCard title="Invite">
+            <InviteLink path={`/r/${display}`} />
+          </PanelCard>
+          <ViewerList room={props.room} />
+        </div>
+      </div>
     </section>
   );
 };

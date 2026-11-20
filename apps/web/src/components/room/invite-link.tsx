@@ -67,7 +67,7 @@ const CopyLink = (props: { link: string }) => {
               Keyed by the copy time, so every copy restarts the fade. */}
           <span key={at} aria-hidden className="grid">
             <span
-              className={`col-start-1 row-start-1 ${flash ? "animate-in fade-in fill-mode-backwards delay-1000" : ""}`}
+              className={`col-start-1 row-start-1 ${flash ? "animate-in fade-in fill-mode-backwards delay-1000 ease-[cubic-bezier(0.23,1,0.32,1)]" : ""}`}
             >
               Copy
             </span>
@@ -76,9 +76,9 @@ const CopyLink = (props: { link: string }) => {
                 {/* A sibling of the label, not its pseudo-element: the fade's transform would
                     shrink the backdrop to the label's box. */}
                 <span
-                  className={`animate-out fade-out fill-mode-forwards absolute -inset-px -z-10 delay-1000 ${flash.tone}`}
+                  className={`animate-out fade-out fill-mode-forwards absolute -inset-px -z-10 delay-1000 ease-[cubic-bezier(0.23,1,0.32,1)] ${flash.tone}`}
                 />
-                <span className="animate-out fade-out fill-mode-forwards col-start-1 row-start-1 text-white delay-1000">
+                <span className="animate-out fade-out fill-mode-forwards col-start-1 row-start-1 text-white delay-1000 ease-[cubic-bezier(0.23,1,0.32,1)]">
                   {flash.label}
                 </span>
               </>
@@ -105,7 +105,7 @@ const InviteLink = (props: { path: string }) => {
   const link = shareLink(props.path, location.href, picked?.address ?? "");
 
   return (
-    <div className="flex max-w-md flex-col gap-2">
+    <div className="flex flex-col gap-2">
       {addresses.length > 1 ? (
         <div className="flex items-center gap-2">
           <Label htmlFor={selectId} className="shrink-0 text-xs">
