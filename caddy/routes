@@ -1,0 +1,30 @@
+encode zstd gzip
+
+header {
+	X-Content-Type-Options nosniff
+	Referrer-Policy no-referrer
+	-Server
+}
+
+handle /ws {
+	reverse_proxy {$SIGNALING_UPSTREAM:127.0.0.1:3001} {
+		# A config reload would otherwise drop every viewer's signaling socket at once.
+		stream_close_delay 5m
+	}
+}
+
+# Vite fingerprints everything under /assets. No SPA fallback here: a stale hash
+# must 404 instead of caching index.html as immutable for a year.
+handle /assets/* {
+	root * {$WEB_ROOT:apps/web/dist}
+	@exists file
+	header @exists Cache-Control "public, max-age=31536000, immutable"
+	file_server
+}
+
+handle {
+	root * {$WEB_ROOT:apps/web/dist}
+	header Cache-Control "no-cache"
+	try_files {path} /index.html
+	file_server
+}
