@@ -6,12 +6,13 @@ const ADDRESS_FIELD = 4;
 /**
  * Chrome hides a host candidate's IP behind `<uuid>.local` (mDNS), which may not resolve
  * over ZeroTier. In Phase 1 the host runs the server, so the page's own IPv4 is the
- * host's address (DECISIONS.md section 9). Anything else is left as is.
+ * host's address (DECISIONS.md section 9). Returns that variant, or `undefined` when
+ * there is nothing to add; the caller keeps the original in case mDNS does resolve.
  */
 export function unmaskHostCandidate(
   candidate: string,
   pageHost: string
-): string {
+): string | undefined {
   const fields = candidate.split(" ");
 
   if (
@@ -20,7 +21,7 @@ export function unmaskHostCandidate(
     pageHost.startsWith("127.") ||
     fields[ADDRESS_FIELD]?.endsWith(".local") !== true
   ) {
-    return candidate;
+    return undefined;
   }
 
   fields[ADDRESS_FIELD] = pageHost;

@@ -116,22 +116,34 @@ export class PeerLink {
   }
 
   async #addCandidate(candidate: RTCIceCandidateInit) {
-    const { hostAddress } = this.#options;
+    const unmasked = this.#unmasked(candidate);
 
     try {
-      await this.connection.addIceCandidate(
-        hostAddress === undefined || candidate.candidate === undefined
-          ? candidate
-          : {
-              ...candidate,
-              candidate: unmaskHostCandidate(candidate.candidate, hostAddress),
-            }
-      );
+      // The variant goes first so a browser that rejects the mDNS name still gets it.
+      if (unmasked !== undefined) {
+        await this.connection.addIceCandidate(unmasked);
+      }
+
+      await this.connection.addIceCandidate(candidate);
     } catch (error) {
       // Candidates for an offer this side chose to ignore are expected to fail.
       if (!this.#ignoreOffer) {
         throw error;
       }
     }
+  }
+
+  #unmasked(candidate: RTCIceCandidateInit): RTCIceCandidateInit | undefined {
+    const { hostAddress } = this.#options;
+
+    if (hostAddress === undefined || candidate.candidate === undefined) {
+      return undefined;
+    }
+
+    const unmasked = unmaskHostCandidate(candidate.candidate, hostAddress);
+
+    return unmasked === undefined
+      ? undefined
+      : { ...candidate, candidate: unmasked };
   }
 }
