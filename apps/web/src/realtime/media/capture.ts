@@ -1,9 +1,12 @@
-import { MAX_FRAMERATE } from "./tuning.ts";
+import { videoConstraints } from "./tuning.ts";
+import type { Quality } from "./tuning.ts";
 
 /** Game favors frame rate, Text favors sharpness. */
 export type ShareMode = "game" | "text";
 
 export type CaptureWarning = "window-without-audio" | "call-echo";
+
+export type AudioKind = "none" | "capture" | "input";
 
 /** A failure whose message is ready to show the host. */
 export class CaptureError extends Error {
@@ -75,6 +78,23 @@ export function mediaFailure(
   return new CaptureError(known ?? fallback, { cause: error });
 }
 
+export function audioOf(
+  keepInput: boolean,
+  captured: MediaStreamTrack | undefined
+): AudioKind {
+  if (keepInput) {
+    return "input";
+  }
+
+  return captured === undefined ? "none" : "capture";
+}
+
+export function stopAll(tracks: MediaStreamTrack[]) {
+  for (const track of tracks) {
+    track.stop();
+  }
+}
+
 export function applyMode(track: MediaStreamTrack, mode: ShareMode) {
   track.contentHint = mode === "game" ? "motion" : "detail";
 }
@@ -96,7 +116,10 @@ function requireSecureContext() {
   }
 }
 
-export async function captureDisplay(mode: ShareMode): Promise<MediaStream> {
+export async function captureDisplay(
+  mode: ShareMode,
+  quality: Quality
+): Promise<MediaStream> {
   requireSecureContext();
 
   const options: DisplayMediaOptions = {
@@ -104,7 +127,7 @@ export async function captureDisplay(mode: ShareMode): Promise<MediaStream> {
     selfBrowserSurface: "exclude",
     surfaceSwitching: "include",
     systemAudio: "include",
-    video: { frameRate: { ideal: MAX_FRAMERATE, max: MAX_FRAMERATE } },
+    video: videoConstraints(quality),
   };
 
   try {

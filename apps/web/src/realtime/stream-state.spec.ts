@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { streamStateToAnnounce } from "./host-broadcast.ts";
+import { streamStateToAnnounce } from "./stream-state.ts";
 
 describe("streamStateToAnnounce", () => {
   it("stops a room that says sharing after a reload lost the capture", () => {

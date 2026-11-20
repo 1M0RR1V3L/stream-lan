@@ -6,6 +6,7 @@ import type { BroadcastState } from "@/realtime/host-broadcast";
 import type { CaptureWarning, ShareMode } from "@/realtime/media/capture";
 
 import AudioSource from "./audio-source";
+import QualityPicker from "./quality-picker";
 
 const MODES: [ShareMode, string, string][] = [
   ["game", "Game", "smooth motion, softer text"],
@@ -74,6 +75,7 @@ const ShareControls = () => {
   return (
     <section className="flex flex-col gap-4">
       <ModePicker mode={state.mode} />
+      <QualityPicker state={state} />
       <ShareButtons state={state} />
       {state.error === undefined ? null : (
         <p role="alert" className="text-destructive max-w-md text-xs">
