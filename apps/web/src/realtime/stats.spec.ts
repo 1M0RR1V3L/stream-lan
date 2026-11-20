@@ -158,6 +158,25 @@ describe("summarizeStats on the ICE pair", () => {
     expect(summary.peerAddress).toBe("10.147.17.5:50123");
   });
 
+  it("brackets an IPv6 peer so the port does not read as part of it", () => {
+    const { summary } = summarizeStats(
+      [
+        pair,
+        { candidateType: "prflx", id: "L1", type: "local-candidate" },
+        {
+          address: "fda9:6027::69c3",
+          candidateType: "host",
+          id: "R1",
+          port: 57_012,
+          type: "remote-candidate",
+        },
+      ],
+      undefined
+    );
+
+    expect(summary.peerAddress).toBe("[fda9:6027::69c3]:57012");
+  });
+
   it("keeps a candidate whose address the browser hides as null", () => {
     const { summary } = summarizeStats(
       [

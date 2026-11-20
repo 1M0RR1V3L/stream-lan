@@ -121,6 +121,11 @@ function candidate(stats: Stat[], id: string | undefined) {
   );
 }
 
+// IPv6 needs brackets, or the port reads as one more group of the address.
+function hostOf(address: string): string {
+  return address.includes(":") ? `[${address}]` : address;
+}
+
 function describePair(
   local: Candidate,
   remote: Candidate
@@ -133,7 +138,7 @@ function describePair(
     peerAddress:
       address === undefined || remote.port === undefined
         ? undefined
-        : `${address}:${remote.port}`,
+        : `${hostOf(address)}:${remote.port}`,
     route: relayed ? "relay" : "direct",
   };
 }
