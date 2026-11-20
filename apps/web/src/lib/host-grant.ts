@@ -1,7 +1,8 @@
 import * as v from "valibot";
 
-// sessionStorage on purpose: it survives a reload of this tab, which is what host
-// resume needs, and dies with the tab, so a closed tab never owns a room again.
+// sessionStorage on purpose: the token only moves a room to another browser profile.
+// A reopened tab in the host's own profile needs none, since the server hands the
+// room back to the host's clientId on `join-room`.
 const PREFIX = "stream-lan:host:";
 
 // Keyed by invite code because that is all a reloaded `/r/$code` page knows.
