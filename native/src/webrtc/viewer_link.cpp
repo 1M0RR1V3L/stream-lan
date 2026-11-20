@@ -31,8 +31,11 @@ std::shared_ptr<rtc::Track> add_video(rtc::PeerConnection& connection,
       std::make_shared<rtc::H264RtpPacketizer>(rtc::NalUnit::Separator::StartSequence, config);
   packetizer->addToChain(std::make_shared<rtc::RtcpSrReporter>(config));
   packetizer->addToChain(std::make_shared<rtc::RtcpNackResponder>());
-  packetizer->addToChain(std::make_shared<rtc::PliHandler>(std::move(on_keyframe_request)));
+  packetizer->addToChain(std::make_shared<rtc::PliHandler>(on_keyframe_request));
   track->setMediaHandler(packetizer);
+  // The IDR asked for when the viewer joined left before the track opened and was dropped;
+  // without a new one the picture waits for the next periodic IDR.
+  track->onOpen(std::move(on_keyframe_request));
 
   return track;
 }
