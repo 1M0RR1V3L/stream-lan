@@ -3,7 +3,24 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>stream-lan</title>
+    <!-- Runs before the first paint so a dark page never flashes white. Keep the key in
+         sync with src/lib/theme.ts. -->
+    <script>
+      (() => {
+        let stored = null;
+        try {
+          stored = localStorage.getItem("stream-lan:theme");
+        } catch {}
+        const dark =
+          stored === null
+            ? matchMedia("(prefers-color-scheme: dark)").matches
+            : stored === "dark";
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
