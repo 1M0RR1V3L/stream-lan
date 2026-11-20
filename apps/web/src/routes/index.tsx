@@ -1,11 +1,16 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { buttonVariants } from "@stream-lan/ui/components/button";
+import { Link, createFileRoute } from "@tanstack/react-router";
+import { MonitorUp } from "lucide-react";
 
-import CreateRoomForm from "@/components/create-room-form";
 import JoinRoomForm from "@/components/join-room-form";
 import Lobby from "@/components/lobby";
+import NicknameStep from "@/components/nickname-step";
+import PageTitle from "@/components/page-title";
+import PanelCard from "@/components/panel-card";
 import ProfileForm from "@/components/profile-form";
 import { loadProfile } from "@/lib/profile";
 
+// The start page is for watching; hosting starts at /create.
 export const Route = createFileRoute("/")({
   loader: () => loadProfile(),
   component: Home,
@@ -15,32 +20,34 @@ function Home() {
   const identity = Route.useLoaderData();
 
   if (!identity.confirmed) {
-    return (
-      <section className="flex max-w-sm flex-col gap-3">
-        <h1 className="text-lg font-semibold">Pick a nickname</h1>
-        <p className="text-muted-foreground text-xs">
-          Your friends see it next to your stream.
-        </p>
-        <ProfileForm profile={identity.profile} submitLabel="Continue" />
-      </section>
-    );
+    return <NicknameStep profile={identity.profile} />;
   }
 
   return (
-    <div className="grid gap-8 md:grid-cols-2">
-      <section className="flex flex-col gap-3">
-        <h1 className="text-lg font-semibold">Share your screen</h1>
-        <CreateRoomForm />
-      </section>
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold">Join a room</h2>
-        <JoinRoomForm />
-        <Lobby />
-      </section>
-      <section className="flex flex-col gap-3 md:col-span-2">
-        <h2 className="text-sm font-semibold">Your profile</h2>
-        <ProfileForm profile={identity.profile} submitLabel="Save" />
-      </section>
+    <div className="flex flex-col gap-6">
+      <PageTitle
+        title="Join a room"
+        description="Enter the invite code a friend sent you, or pick a public room."
+        action={
+          <Link
+            to="/create"
+            className={buttonVariants({ size: "sm", variant: "outline" })}
+          >
+            <MonitorUp /> Share your screen
+          </Link>
+        }
+      />
+      <div className="grid items-start gap-4 md:grid-cols-[1fr_20rem]">
+        <div className="flex flex-col gap-4">
+          <PanelCard title="Join with a code">
+            <JoinRoomForm />
+          </PanelCard>
+          <Lobby />
+        </div>
+        <PanelCard title="Your profile">
+          <ProfileForm profile={identity.profile} submitLabel="Save" />
+        </PanelCard>
+      </div>
     </div>
   );
 }
