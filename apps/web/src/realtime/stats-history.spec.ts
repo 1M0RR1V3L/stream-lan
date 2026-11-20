@@ -4,7 +4,7 @@ import {
   HISTORY_LENGTH,
   emptyHistory,
   pushHistory,
-  sparklinePoints,
+  sparklinePath,
 } from "./stats-history.ts";
 
 const reading = {
@@ -27,22 +27,28 @@ describe(pushHistory, () => {
     expect(history.fps.at(-1)).toBe(HISTORY_LENGTH + 4);
   });
 
-  it("skips a reading the browser did not report instead of drawing a zero", () => {
+  it("keeps a slot for a second the browser did not report, so old data never looks current", () => {
     const history = pushHistory(emptyHistory(), reading);
 
-    expect(history.jitterBufferMs).toStrictEqual([]);
+    expect(history.jitterBufferMs).toStrictEqual([undefined]);
     expect(history.rttMs).toStrictEqual([11]);
   });
 });
 
-describe(sparklinePoints, () => {
+describe(sparklinePath, () => {
   const size = { height: 10, width: 59 };
 
   it("puts the newest reading on the right edge and the peak at the top", () => {
-    expect(sparklinePoints([5, 10], size)).toBe("58.0,5.0 59.0,0.0");
+    expect(sparklinePath([5, 10], size)).toBe("M58.0,5.0 L59.0,0.0");
   });
 
   it("draws a flat line on the floor when every reading is zero", () => {
-    expect(sparklinePoints([0, 0], size)).toBe("58.0,10.0 59.0,10.0");
+    expect(sparklinePath([0, 0], size)).toBe("M58.0,10.0 L59.0,10.0");
+  });
+
+  it("breaks the line where a reading is missing instead of bridging the gap", () => {
+    expect(sparklinePath([10, undefined, 10], size)).toBe(
+      "M57.0,0.0 M59.0,0.0"
+    );
   });
 });

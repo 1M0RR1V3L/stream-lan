@@ -2,6 +2,8 @@ import * as v from "valibot";
 
 import { emptyHistory, pushHistory } from "./stats-history.ts";
 import type { StatsHistory } from "./stats-history.ts";
+import { StatSchema } from "./stats-schema.ts";
+import type { Candidate, Pair, Rtp, Stat } from "./stats-schema.ts";
 
 /** The numbers DECISIONS.md section 8 asks the overlay to show. */
 export interface StatsSummary {
@@ -30,6 +32,8 @@ export interface StatsSummary {
 
 /** The cumulative counters the next reading turns into per-interval numbers. */
 export interface StatsSample {
+  /** The RTP stream the counters belong to; a new one after renegotiation restarts them. */
+  id: string;
   at: number;
   bytes: number;
   jitterBufferDelay: number | undefined;
@@ -48,98 +52,38 @@ export interface StatsView {
   history: StatsHistory;
 }
 
-const count = v.optional(v.number());
-const name = v.optional(v.string());
+type Counter = Exclude<keyof StatsSample, "at" | "bytes" | "id">;
 
-// Only the fields the overlay reads; every other stat in the report is dropped.
-const StatSchema = v.variant("type", [
-  v.object({
-    bytesReceived: count,
-    codecId: name,
-    decoderImplementation: name,
-    frameHeight: count,
-    frameWidth: count,
-    framesDecoded: count,
-    framesDropped: count,
-    framesPerSecond: count,
-    freezeCount: count,
-    id: v.string(),
-    jitterBufferDelay: count,
-    jitterBufferEmittedCount: count,
-    kind: v.picklist(["audio", "video"]),
-    nackCount: count,
-    packetsLost: count,
-    pliCount: count,
-    timestamp: v.number(),
-    totalDecodeTime: count,
-    type: v.literal("inbound-rtp"),
-  }),
-  v.object({
-    bytesSent: count,
-    codecId: name,
-    encoderImplementation: name,
-    frameHeight: count,
-    frameWidth: count,
-    framesPerSecond: count,
-    id: v.string(),
-    kind: v.picklist(["audio", "video"]),
-    timestamp: v.number(),
-    type: v.literal("outbound-rtp"),
-  }),
-  v.object({
-    currentRoundTripTime: count,
-    id: v.string(),
-    localCandidateId: v.string(),
-    nominated: v.optional(v.boolean()),
-    remoteCandidateId: v.string(),
-    type: v.literal("candidate-pair"),
-  }),
-  v.object({
-    address: name,
-    candidateType: name,
-    id: v.string(),
-    port: count,
-    protocol: name,
-    type: v.picklist(["local-candidate", "remote-candidate"]),
-  }),
-  v.object({
-    id: v.string(),
-    selectedCandidatePairId: name,
-    type: v.literal("transport"),
-  }),
-  v.object({
-    id: v.string(),
-    mimeType: v.string(),
-    payloadType: count,
-    type: v.literal("codec"),
-  }),
-]);
+/** Counters only subtract within one RTP stream and moving forward in time. */
+function comparable(
+  sample: StatsSample | undefined,
+  previous: StatsSample | undefined
+): previous is StatsSample {
+  return (
+    sample !== undefined &&
+    previous !== undefined &&
+    sample.id === previous.id &&
+    sample.at > previous.at
+  );
+}
 
-type Stat = v.InferOutput<typeof StatSchema>;
-
-type Rtp = Extract<Stat, { type: "inbound-rtp" | "outbound-rtp" }>;
-
-type Pair = Extract<Stat, { type: "candidate-pair" }>;
-
-type Candidate = Extract<
-  Stat,
-  { type: "local-candidate" | "remote-candidate" }
->;
-
-type Counter = Exclude<keyof StatsSample, "at" | "bytes">;
-
+// A counter that went down means the stream restarted; that interval says nothing.
 function delta(
   sample: StatsSample | undefined,
   previous: StatsSample | undefined,
-  key: Counter
+  key: Counter | "bytes"
 ): number | undefined {
   const now = sample?.[key];
   const before = previous?.[key];
 
-  return now === undefined || before === undefined ? undefined : now - before;
+  return !comparable(sample, previous) ||
+    now === undefined ||
+    before === undefined ||
+    now < before
+    ? undefined
+    : now - before;
 }
 
-// A non-positive frame delta means the counters reset with a new stream; skip it.
 function perFrameMs(
   sample: StatsSample | undefined,
   previous: StatsSample | undefined,
@@ -148,19 +92,24 @@ function perFrameMs(
   const seconds = delta(sample, previous, total);
   const emitted = delta(sample, previous, frames);
 
-  return seconds === undefined || emitted === undefined || emitted <= 0
+  return seconds === undefined || emitted === undefined || emitted === 0
     ? undefined
     : (seconds / emitted) * 1000;
 }
 
-function selectedPair(stats: Stat[]): Pair | undefined {
-  const transport = stats.find((stat) => stat.type === "transport");
+function selectedPair(stats: Stat[], rtp: Rtp | undefined): Pair | undefined {
+  const transports = stats.filter((stat) => stat.type === "transport");
+
+  const transport =
+    transports.find((stat) => stat.id === rtp?.transportId) ?? transports[0];
+
   const pairs = stats.filter((stat) => stat.type === "candidate-pair");
   const selectedId = transport?.selectedCandidatePairId;
 
-  // Firefox has no transport stat; it marks the pair in use as nominated.
+  // Firefox has no transport stat; it flags the pair in use as selected.
   return selectedId === undefined
-    ? pairs.find((pair) => pair.nominated === true)
+    ? (pairs.find((pair) => pair.selected === true) ??
+        pairs.find((pair) => pair.nominated === true))
     : pairs.find((pair) => pair.id === selectedId);
 }
 
@@ -172,21 +121,31 @@ function candidate(stats: Stat[], id: string | undefined) {
   );
 }
 
+function describePair(
+  local: Candidate,
+  remote: Candidate
+): Partial<StatsSummary> {
+  const relayed = [local, remote].some((end) => end.candidateType === "relay");
+  const address = remote.address ?? undefined;
+
+  return {
+    candidates: `${local.candidateType ?? "?"} ↔ ${remote.candidateType ?? "?"} · ${local.protocol ?? "?"}`,
+    peerAddress:
+      address === undefined || remote.port === undefined
+        ? undefined
+        : `${address}:${remote.port}`,
+    route: relayed ? "relay" : "direct",
+  };
+}
+
 function pathOf(stats: Stat[], pair: Pair | undefined): Partial<StatsSummary> {
   const local = candidate(stats, pair?.localCandidateId);
   const remote = candidate(stats, pair?.remoteCandidateId);
-  const relayed = [local, remote].some((end) => end?.candidateType === "relay");
-  const known = remote?.address !== undefined && remote.port !== undefined;
-  const route = relayed ? "relay" : "direct";
 
-  return {
-    candidates:
-      local === undefined || remote === undefined
-        ? undefined
-        : `${local.candidateType} ↔ ${remote.candidateType} · ${local.protocol}`,
-    peerAddress: known ? `${remote.address}:${remote.port}` : undefined,
-    route: pair === undefined ? undefined : route,
-  };
+  // Without both ends a relay cannot be ruled out, so the route stays unknown.
+  return local === undefined || remote === undefined
+    ? {}
+    : describePair(local, remote);
 }
 
 function codecOf(stats: Stat[], rtp: Rtp | undefined): string | undefined {
@@ -219,6 +178,7 @@ function sampleOf(rtp: Rtp | undefined): StatsSample | undefined {
         at: rtp.timestamp,
         bytes,
         framesDecoded: inbound?.framesDecoded,
+        id: rtp.id,
         jitterBufferDelay: inbound?.jitterBufferDelay,
         jitterBufferEmittedCount: inbound?.jitterBufferEmittedCount,
         totalDecodeTime: inbound?.totalDecodeTime,
@@ -229,20 +189,12 @@ function bitrateKbps(
   sample: StatsSample | undefined,
   previous: StatsSample | undefined
 ): number | undefined {
-  const elapsedMs =
-    sample === undefined || previous === undefined
-      ? 0
-      : sample.at - previous.at;
-
-  const bytes =
-    sample === undefined || previous === undefined
-      ? -1
-      : sample.bytes - previous.bytes;
+  const bytes = delta(sample, previous, "bytes");
 
   // Bytes × 8 over milliseconds is already kilobits per second.
-  return elapsedMs <= 0 || bytes < 0
+  return bytes === undefined || sample === undefined || previous === undefined
     ? undefined
-    : Math.round((bytes * 8) / elapsedMs);
+    : Math.round((bytes * 8) / (sample.at - previous.at));
 }
 
 function receiving(rtp: Rtp | undefined): Partial<StatsSummary> {
@@ -285,7 +237,7 @@ export function summarizeStats(
   });
 
   const { audio, video } = streams(stats);
-  const pair = selectedPair(stats);
+  const pair = selectedPair(stats, video);
   const sample = sampleOf(video);
   const rtt = pair?.currentRoundTripTime;
   const width = video?.frameWidth;

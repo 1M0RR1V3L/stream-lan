@@ -99,7 +99,9 @@ describe(summarizeStats, () => {
       rttMs: 4,
     });
   });
+});
 
+describe("summarizeStats across two readings", () => {
   it("averages the jitter buffer and decode time over the last second, not since the start", () => {
     // Lifetime averages here would be 5 ms and 2 ms; the last second alone is 20 ms and 1 ms.
     const first = summarizeStats([inbound(1000, 0)], undefined);
@@ -126,6 +128,61 @@ describe(summarizeStats, () => {
     expect(second.summary.bitrateKbps).toBe(8000);
   });
 
+  it("does not subtract counters across a renegotiated stream", () => {
+    const first = summarizeStats([inbound(1000, 0)], undefined);
+
+    const renegotiated = summarizeStats(
+      [{ ...oneSecondLater, id: "IV2" }],
+      first.sample
+    );
+
+    expect(renegotiated.summary.bitrateKbps).toBeUndefined();
+    expect(renegotiated.summary.jitterBufferMs).toBeUndefined();
+  });
+});
+
+describe("summarizeStats on the ICE pair", () => {
+  it("reads the pair of the video's own transport, not the first one listed", () => {
+    const { summary } = summarizeStats(
+      [
+        { ...inbound(1000, 0), transportId: "T2" },
+        { id: "T1", selectedCandidatePairId: "CP-other", type: "transport" },
+        { id: "T2", selectedCandidatePairId: "CP1", type: "transport" },
+        { ...pair, currentRoundTripTime: 0.5, id: "CP-other" },
+        ...report.slice(5),
+      ],
+      undefined
+    );
+
+    expect(summary.rttMs).toBe(4);
+    expect(summary.peerAddress).toBe("10.147.17.5:50123");
+  });
+
+  it("keeps a candidate whose address the browser hides as null", () => {
+    const { summary } = summarizeStats(
+      [
+        pair,
+        { candidateType: "host", id: "L1", type: "local-candidate" },
+        {
+          address: null,
+          candidateType: "relay",
+          id: "R1",
+          type: "remote-candidate",
+        },
+      ],
+      undefined
+    );
+
+    expect(summary.route).toBe("relay");
+    expect(summary.peerAddress).toBeUndefined();
+  });
+
+  it("leaves the route unknown when an end of the pair is missing", () => {
+    const { summary } = summarizeStats([pair], undefined);
+
+    expect(summary.route).toBeUndefined();
+  });
+
   it("says relay when either end of the pair goes through TURN", () => {
     const relayed = summarizeStats(
       [
@@ -138,7 +195,9 @@ describe(summarizeStats, () => {
 
     expect(relayed.summary.route).toBe("relay");
   });
+});
 
+describe("summarizeStats edge cases", () => {
   it("reads the host side from outbound video", () => {
     const { summary } = summarizeStats(
       [

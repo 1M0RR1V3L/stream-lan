@@ -2,7 +2,7 @@ import { Button } from "@stream-lan/ui/components/button";
 import { X } from "lucide-react";
 
 import type { StatsView } from "@/realtime/stats";
-import { sparklinePoints } from "@/realtime/stats-history";
+import { sparklinePath } from "@/realtime/stats-history";
 import type { Series } from "@/realtime/stats-history";
 
 const SPARKLINE = { height: 12, width: 72 };
@@ -88,7 +88,7 @@ function rows(view: StatsView): Row[] {
   ];
 }
 
-const Sparkline = (props: { values: readonly number[] }) => (
+const Sparkline = (props: { values: readonly (number | undefined)[] }) => (
   <svg
     aria-hidden="true"
     className="shrink-0 text-sky-400"
@@ -96,9 +96,9 @@ const Sparkline = (props: { values: readonly number[] }) => (
     viewBox={`0 0 ${SPARKLINE.width} ${SPARKLINE.height}`}
     width={SPARKLINE.width}
   >
-    <polyline
+    <path
+      d={sparklinePath(props.values, SPARKLINE)}
       fill="none"
-      points={sparklinePoints(props.values, SPARKLINE)}
       stroke="currentColor"
       strokeWidth={1.5}
     />
