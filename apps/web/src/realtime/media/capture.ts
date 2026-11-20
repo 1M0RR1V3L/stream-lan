@@ -6,6 +6,8 @@ export type ShareMode = "game" | "text";
 
 export type CaptureWarning = "window-without-audio" | "call-echo";
 
+export type AudioKind = "none" | "capture" | "input";
+
 /** A failure whose message is ready to show the host. */
 export class CaptureError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -74,6 +76,17 @@ export function mediaFailure(
       : `Could not start the capture: ${error.message}`;
 
   return new CaptureError(known ?? fallback, { cause: error });
+}
+
+export function audioOf(
+  keepInput: boolean,
+  captured: MediaStreamTrack | undefined
+): AudioKind {
+  if (keepInput) {
+    return "input";
+  }
+
+  return captured === undefined ? "none" : "capture";
 }
 
 export function stopAll(tracks: MediaStreamTrack[]) {

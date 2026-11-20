@@ -5,13 +5,14 @@ import type { Outgoing, Viewer } from "./host-viewers.ts";
 import {
   CaptureError,
   applyMode,
+  audioOf,
   audioInputs,
   captureAudioInput,
   captureDisplay,
   captureWarnings,
   stopAll,
 } from "./media/capture.ts";
-import type { CaptureWarning, ShareMode } from "./media/capture.ts";
+import type { AudioKind, CaptureWarning, ShareMode } from "./media/capture.ts";
 import {
   DEFAULT_QUALITY,
   encodingFor,
@@ -20,6 +21,7 @@ import {
 import type { Quality } from "./media/tuning.ts";
 import { PeerLink } from "./peer-link.ts";
 import type { SignalingClient } from "./signaling.ts";
+import { streamStateToAnnounce } from "./stream-state.ts";
 
 export interface BroadcastState {
   phase: "idle" | "picking" | "sharing";
@@ -30,7 +32,7 @@ export interface BroadcastState {
   error: string | undefined;
   warnings: CaptureWarning[];
   /** Where the viewers' audio comes from: the capture itself, or an added input. */
-  audio: "none" | "capture" | "input";
+  audio: AudioKind;
   inputs: MediaDeviceInfo[];
   inputId: string | undefined;
   peers: Record<string, RTCPeerConnectionState>;
@@ -53,17 +55,6 @@ const UNEXPECTED = "Something went wrong with the capture.";
 
 const QUALITY_REFUSED =
   "This browser could not change the running capture. The new quality applies the next time you share.";
-
-function audioOf(
-  keepInput: boolean,
-  captured: MediaStreamTrack | undefined
-): BroadcastState["audio"] {
-  if (keepInput) {
-    return "input";
-  }
-
-  return captured === undefined ? "none" : "capture";
-}
 
 /** The host side of the mesh: one capture, one RTCPeerConnection per viewer. */
 export class HostBroadcast {
@@ -277,9 +268,13 @@ export class HostBroadcast {
     if (message.type === "room-joined" && message.role === "host") {
       this.#rejoined(message.room.viewers.map((peer) => peer.peerId));
 
-      // A reloaded page lost its capture; the room must not keep saying "sharing".
-      if (message.room.streamState === "sharing" && this.#video === undefined) {
-        this.#signaling.setStreamState("stopped");
+      const fix = streamStateToAnnounce(
+        message.room.streamState,
+        this.#video !== undefined
+      );
+
+      if (fix !== undefined) {
+        this.#signaling.setStreamState(fix);
       }
     } else if (message.type === "peer-joined") {
       this.#open(message.peer.peerId);
