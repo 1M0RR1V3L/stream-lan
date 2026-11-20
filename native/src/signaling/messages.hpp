@@ -75,4 +75,34 @@ using ServerMessage =
 // Messages the host does not act on, and anything malformed, come back empty.
 std::optional<ServerMessage> parse_server_message(std::string_view raw);
 
+// What a browser sends the room this host serves itself (server/room.hpp).
+struct Hello {
+  std::string client_id;
+  Profile profile;
+};
+
+struct ListRooms {};
+
+struct JoinRoom {
+  std::string invite_code;
+};
+
+struct LeaveRoom {};
+
+struct SignalTo {
+  std::string to;
+  SignalData data;
+};
+
+// create-room, resume-host, stream-state and kick-peer: only a host may send them.
+struct HostCommand {};
+
+using ClientMessage = std::variant<Hello, ListRooms, JoinRoom, LeaveRoom, SignalTo, HostCommand>;
+
+// Checks every field the way protocol.ts does; anything else comes back empty.
+std::optional<ClientMessage> parse_client_message(std::string_view raw);
+
+// A signal as the server forwards it to a browser.
+std::string forwarded_signal(std::string_view from, const SignalData& data);
+
 }  // namespace stream_lan::signaling

@@ -1,14 +1,19 @@
 #include <charconv>
+#include <chrono>
 #include <csignal>
 #include <iostream>
 #include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "host.hpp"
 #include "pipeline.hpp"
 #include "platform/platform.hpp"
+#include "random_id.hpp"
+#include "remote_signaling.hpp"
+#include "server/web_server.hpp"
 
 namespace {
 
@@ -20,9 +25,14 @@ constexpr std::int64_t kMegabit = 1'000'000;
 constexpr std::int64_t kAudioBitrate = 128'000;
 constexpr int kTestWidth = 1920;
 constexpr int kTestHeight = 1080;
+// DEFAULT_MAX_VIEWERS in web/packages/shared/src/protocol.ts.
+constexpr std::size_t kMaxViewers = 6;
+constexpr std::size_t kIdLength = 21;
+constexpr std::size_t kInviteLength = 8;
 
 struct Arguments {
-  std::string server = "ws://127.0.0.1:3001/ws";
+  std::string server;
+  int port = 3000;
   std::string nickname = "Native host";
   std::string source = "screen";
   int fps = 60;
@@ -34,7 +44,9 @@ struct Arguments {
 
 constexpr std::string_view kUsage =
     "usage: stream-lan-host [options]\n"
-    "  --server <ws-url>   signaling WebSocket (default ws://127.0.0.1:3001/ws)\n"
+    "  --port <n>          port for viewers: the web app and signaling (default 3000)\n"
+    "  --server <ws-url>   use a separate signaling server instead, such as\n"
+    "                      ws://127.0.0.1:3001/ws for web/apps/server\n"
     "  --nickname <name>   name viewers see (default \"Native host\")\n"
     "  --source <kind>     screen: asks the desktop which one\n"
     "                      direct: first monitor, no picker (Linux: needs CAP_SYS_ADMIN)\n"
@@ -54,6 +66,8 @@ bool parse_number(std::string_view text, int& out) {
 bool parse_option(std::string_view flag, std::string_view value, Arguments& out) {
   if (flag == "--server") {
     out.server = value;
+  } else if (flag == "--port") {
+    return parse_number(value, out.port);
   } else if (flag == "--nickname") {
     out.nickname = value;
   } else if (flag == "--source" &&
@@ -110,6 +124,33 @@ std::unique_ptr<stream_lan::platform::Capture> open_screen(const Arguments& argu
   return platform::capture_screen(arguments.fps, gpu_frames, on_frame);
 }
 
+// Serves the room itself: viewers open this machine's address in a browser.
+int serve(stream_lan::Host& host, const Arguments& arguments,
+          const stream_lan::signaling::Profile& profile) {
+  using stream_lan::random_id;
+  const std::string code = random_id("", stream_lan::kInviteAlphabet, kInviteLength);
+  stream_lan::server::WebServer server(
+      arguments.port,
+      {random_id("room_", stream_lan::kIdAlphabet, kIdLength), code,
+       random_id("peer_", stream_lan::kIdAlphabet, kIdLength), profile, kMaxViewers},
+      host);
+  host.attach([&server](const std::string& frame) { server.from_host(frame); });
+
+  std::cout << "room ready, invite code: " << code.substr(0, 4) << '-' << code.substr(4)
+            << "\nviewers open http://<this machine's address>:" << arguments.port << "/r/" << code
+            << " (here: http://localhost:" << arguments.port << "/r/" << code << ")\n";
+
+  while (stop_requested == 0) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+
+  // The links send through the server, so they go first.
+  host.close_all();
+  host.attach(nullptr);
+
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -127,7 +168,8 @@ int main(int argc, char** argv) try {
   std::signal(SIGTERM, request_stop);
 
   // Declared before the captures, so captures stop first and never call into a dead host.
-  stream_lan::Host host({arguments.server, {arguments.nickname, "#22c55e"}});
+  const stream_lan::signaling::Profile profile{arguments.nickname, "#22c55e"};
+  stream_lan::Host host;
   stream_lan::VideoPipeline video(host, arguments.fps, arguments.megabits * kMegabit,
                                   arguments.slices);
   std::unique_ptr<stream_lan::AudioPipeline> audio;
@@ -145,7 +187,9 @@ int main(int argc, char** argv) try {
 
   const auto screen = open_screen(arguments, video);
 
-  return host.run(stop_requested);
+  return arguments.server.empty()
+             ? serve(host, arguments, profile)
+             : stream_lan::run_remote(host, arguments.server, profile, stop_requested);
 } catch (const std::exception& error) {
   std::cerr << "stream-lan-host: " << error.what() << '\n';
   return 1;

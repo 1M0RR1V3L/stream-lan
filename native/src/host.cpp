@@ -1,7 +1,5 @@
 #include "host.hpp"
 
-#include <openssl/rand.h>
-
 #include <array>
 #include <iostream>
 #include <rtc/rtc.hpp>
@@ -16,63 +14,17 @@ namespace stream_lan {
 
 namespace {
 
-// The clientId is the session credential (protocol.ts), so it comes from a CSPRNG, in
-// the same `cli_` + 21 URL-safe characters shape as nanoid.
-std::string new_client_id() {
-  constexpr std::string_view alphabet =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
-  std::array<unsigned char, 21> random{};
-
-  if (RAND_bytes(random.data(), static_cast<int>(random.size())) != 1) {
-    throw std::runtime_error("no secure random source for the client id");
-  }
-
-  std::string id = "cli_";
-
-  // 64 symbols divide 256 evenly, so masking keeps every symbol equally likely.
-  for (const auto byte : random) {
-    id += alphabet[byte & 0x3FU];
-  }
-
-  return id;
-}
-
 std::string formatted(const std::string& code) {
   return code.size() == 8 ? code.substr(0, 4) + "-" + code.substr(4) : code;
 }
 
 }  // namespace
 
-Host::Host(HostOptions options) : options_(std::move(options)) {}
-
 Host::~Host() { close_all(); }
 
-int Host::run(const volatile std::sig_atomic_t& stop) {
-  socket_ = std::make_shared<rtc::WebSocket>();
-
-  socket_->onOpen([this] { send(signaling::hello(new_client_id(), options_.profile)); });
-  socket_->onMessage([this](rtc::message_variant message) {
-    if (const auto* text = std::get_if<std::string>(&message)) {
-      on_message(*text);
-    }
-  });
-  socket_->onError([this](const std::string& error) {
-    std::cerr << "signaling error: " << error << '\n';
-    failed_ = true;
-  });
-  socket_->onClosed([this] { closed_ = true; });
-
-  std::cout << "connecting to " << options_.server_url << '\n';
-  socket_->open(options_.server_url);
-
-  while (stop == 0 && !closed_) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-  }
-
-  close_all();
-  socket_->close();
-
-  return stop != 0 && !failed_ ? 0 : 1;
+void Host::attach(Send send) {
+  const std::lock_guard lock(send_mutex_);
+  send_ = std::move(send);
 }
 
 bool Host::has_viewers() {
@@ -124,8 +76,7 @@ void Host::handle(const signaling::ServerMessage& message) {
           std::cerr << "server error " << value.code << ": " << value.message << '\n';
         } else if constexpr (std::is_same_v<T, signaling::RoomClosed>) {
           std::cerr << "room closed: " << value.reason << '\n';
-          failed_ = true;
-          closed_ = true;
+          room_closed_ = true;
         }
       },
       message);
@@ -194,8 +145,11 @@ std::vector<std::shared_ptr<webrtc::ViewerLink>> Host::viewers() {
 }
 
 void Host::send(const std::string& frame) {
-  if (socket_ && socket_->isOpen()) {
-    socket_->send(frame);
+  // Held during the call, so `attach` cannot pull the target away mid-send.
+  const std::lock_guard lock(send_mutex_);
+
+  if (send_) {
+    send_(frame);
   }
 }
 

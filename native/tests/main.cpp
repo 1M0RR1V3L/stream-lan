@@ -10,6 +10,7 @@
 #include "media/h264.hpp"
 #include "media/test_pattern.hpp"
 #include "signaling/messages.hpp"
+#include "signaling/room.hpp"
 
 namespace {
 
@@ -131,6 +132,124 @@ void moves_the_test_pattern() {
   check(a[3] == std::byte{0xFF}, "x byte is opaque");
 }
 
+constexpr const char* kHello =
+    R"({"type":"hello","clientId":"cli_a","profile":{"nickname":"Ana","color":"#123456"}})";
+constexpr const char* kHelloB =
+    R"({"type":"hello","clientId":"cli_b","profile":{"nickname":"Bia","color":"#abc"}})";
+constexpr const char* kJoin = R"({"type":"join-room","inviteCode":"K7MP2QXD"})";
+
+signaling::Room test_room(std::size_t max_viewers = 6) {
+  int next = 0;
+  return signaling::Room({"room_x", "K7MP2QXD", "peer_host", {"Host", "#22c55e"}, max_viewers},
+                         [next]() mutable { return "peer_" + std::to_string(next++); });
+}
+
+nlohmann::json last_frame(const signaling::Effects& effects) {
+  return effects.frames.empty() ? nlohmann::json{}
+                                : nlohmann::json::parse(effects.frames.back().second);
+}
+
+std::string error_code(const signaling::Effects& effects) {
+  const auto frame = last_frame(effects);
+  return frame.value("type", "") == "error" ? frame.value("code", "") : "";
+}
+
+void room_refuses_what_the_server_refuses() {
+  auto room = test_room(1);
+  check(error_code(room.receive(1, kJoin)) == "hello-required", "join before hello");
+  check(error_code(room.receive(1, "not json")) == "invalid-message", "malformed frame");
+  check(error_code(room.receive(
+            1,
+            R"({"type":"hello","clientId":"cli_a","profile":{"nickname":"Ana","color":"red"}})")) ==
+            "invalid-message",
+        "color that is not hex");
+  check(error_code(room.receive(
+            1, R"({"type":"hello","clientId":"x","profile":{"nickname":"Ana","color":"#fff"}})")) ==
+            "invalid-message",
+        "clientId without prefix");
+  check(error_code(room.receive(1, std::string(70 * 1024, ' '))) == "invalid-message",
+        "frame over 64 KiB");
+
+  room.receive(1, kHello);
+  check(error_code(room.receive(1, R"({"type":"join-room","inviteCode":"K7MP2QX0"})")) ==
+            "room-not-found",
+        "wrong invite code");
+  check(
+      error_code(room.receive(1, R"({"type":"create-room","visibility":"listed"})")) == "not-host",
+      "browsers cannot host here");
+  check(
+      error_code(room.receive(
+          1,
+          R"({"type":"signal","to":"peer_host","data":{"kind":"candidate","candidate":{"candidate":""}}})")) ==
+          "not-in-room",
+      "signal before joining");
+  room.receive(1, kJoin);
+  check(error_code(room.receive(1, kJoin)) == "already-in-room", "joining twice");
+  room.receive(2, kHelloB);
+  check(error_code(room.receive(2, kJoin)) == "room-full", "room at its limit");
+}
+
+void room_tells_the_host_and_the_viewers() {
+  auto room = test_room();
+  const auto welcome = last_frame(room.receive(1, kHello));
+  check(welcome["type"] == "welcome" && welcome["peerId"] == "peer_0", "welcome with a peerId");
+
+  const auto joined = room.receive(1, kJoin);
+  const auto state = nlohmann::json::parse(joined.frames.front().second);
+  check(state["type"] == "room-joined" && state["role"] == "viewer" &&
+            state["room"]["host"]["peerId"] == "peer_host",
+        "room-joined names the host");
+  const auto* peer = joined.to_host.empty()
+                         ? nullptr
+                         : std::get_if<signaling::PeerJoined>(&joined.to_host.front());
+  check(peer != nullptr && peer->peer_id == "peer_0", "host hears the join");
+
+  room.receive(2, kHelloB);
+  const auto second = room.receive(2, kJoin);
+  check(second.frames.size() == 2 && second.frames[1].first == 1 &&
+            nlohmann::json::parse(second.frames[1].second)["type"] == "peer-joined",
+        "the first viewer hears about the second");
+
+  const auto signal = room.receive(
+      1,
+      R"({"type":"signal","to":"peer_host","data":{"kind":"description","description":{"type":"answer","sdp":"v=0"}}})");
+  const auto* answer =
+      signal.to_host.empty() ? nullptr : std::get_if<signaling::Signal>(&signal.to_host.front());
+  check(answer != nullptr && answer->from == "peer_0", "answer reaches the host");
+  check(
+      error_code(room.receive(
+          1,
+          R"({"type":"signal","to":"peer_1","data":{"kind":"candidate","candidate":{"candidate":""}}})")) ==
+          "peer-not-found",
+      "viewers never signal each other");
+
+  const auto offer =
+      room.from_host(signaling::signal("peer_1", signaling::Description{"offer", "v=0"}));
+  check(offer.frames.size() == 1 && offer.frames[0].first == 2 &&
+            nlohmann::json::parse(offer.frames[0].second)["from"] == "peer_host",
+        "host offer reaches only its viewer");
+
+  const auto left = room.closed(1);
+  check(!left.to_host.empty() && std::holds_alternative<signaling::PeerLeft>(left.to_host[0]),
+        "host hears the viewer leave");
+  check(left.frames.size() == 1 && left.frames[0].first == 2, "the other viewer hears it too");
+}
+
+void newest_socket_wins() {
+  auto room = test_room();
+  room.receive(1, kHello);
+  room.receive(1, kJoin);
+  const auto again = room.receive(2, kHello);
+  check(again.closes == std::vector<signaling::ConnectionId>{1}, "old socket is closed");
+  check(!again.to_host.empty() && std::holds_alternative<signaling::PeerLeft>(again.to_host[0]),
+        "old socket leaves the room");
+  check(last_frame(again)["peerId"] == "peer_0", "same peerId after a reconnect");
+  check(room.closed(1).to_host.empty(), "closing the replaced socket changes nothing");
+
+  const auto repeat = room.receive(2, kHello);
+  check(repeat.closes.empty() && repeat.to_host.empty(), "hello again on the same socket");
+}
+
 }  // namespace
 
 int main() {
@@ -142,6 +261,9 @@ int main() {
   finds_keyframes_in_annex_b();
   regroups_audio_into_fixed_frames();
   moves_the_test_pattern();
+  room_refuses_what_the_server_refuses();
+  room_tells_the_host_and_the_viewers();
+  newest_socket_wins();
 
   std::cout << (failures == 0 ? "all checks passed\n" : "checks failed\n");
 

@@ -33,7 +33,34 @@ FetchContent_Declare(
   EXCLUDE_FROM_ALL
   SYSTEM)
 
-FetchContent_MakeAvailable(libdatachannel nlohmann_json)
+# HTTP and WebSocket on one port, for the SPA and the signaling this host serves itself.
+# Only the sources: the one file it needs is built below, without TLS, CGI or file serving.
+FetchContent_Declare(
+  civetweb
+  URL https://github.com/civetweb/civetweb/archive/refs/tags/v1.16.tar.gz
+  URL_HASH SHA256=f0e471c1bf4e7804a6cfb41ea9d13e7d623b2bcc7bc1e2a4dd54951a24d60285
+  SOURCE_SUBDIR none
+  EXCLUDE_FROM_ALL
+  SYSTEM)
+
+FetchContent_MakeAvailable(libdatachannel nlohmann_json civetweb)
+find_package(Threads REQUIRED)
+add_library(stream-lan-civetweb STATIC ${civetweb_SOURCE_DIR}/src/civetweb.c)
+target_include_directories(stream-lan-civetweb SYSTEM PUBLIC ${civetweb_SOURCE_DIR}/include)
+target_compile_definitions(stream-lan-civetweb PUBLIC USE_WEBSOCKET PRIVATE NO_SSL NO_CGI NO_FILES)
+target_link_libraries(stream-lan-civetweb PUBLIC Threads::Threads $<$<BOOL:${WIN32}>:ws2_32>)
+
+# The viewer SPA, compiled into the host. `pnpm build` writes it; without it the host
+# still builds and answers every page with how to add it.
+set(STREAM_LAN_WEB_DIST ${CMAKE_CURRENT_SOURCE_DIR}/../web/apps/web/dist CACHE PATH
+  "Built viewer SPA to embed")
+file(GLOB_RECURSE stream_lan_web_files CONFIGURE_DEPENDS ${STREAM_LAN_WEB_DIST}/*)
+add_custom_command(
+  OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/web_assets.cpp
+  COMMAND ${CMAKE_COMMAND} -DDIST=${STREAM_LAN_WEB_DIST}
+    -DOUT=${CMAKE_CURRENT_BINARY_DIR}/web_assets.cpp -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_web.cmake
+  DEPENDS ${stream_lan_web_files} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_web.cmake
+  COMMENT "Embedding the viewer SPA")
 # libdatachannel finds OpenSSL in its own scope; the host needs it too, for the client id.
 find_package(OpenSSL REQUIRED)
 
@@ -68,14 +95,18 @@ endfunction()
 
 # Pure code with no network or OS calls, shared by the host and the tests.
 add_library(stream-lan-core STATIC
-  src/signaling/messages.cpp src/media/h264.cpp src/media/test_pattern.cpp)
+  src/signaling/messages.cpp src/signaling/room.cpp src/media/h264.cpp
+  src/media/test_pattern.cpp)
 target_include_directories(stream-lan-core PUBLIC src)
 target_link_libraries(stream-lan-core PUBLIC nlohmann_json::nlohmann_json)
 stream_lan_warnings(stream-lan-core)
 
 add_executable(stream-lan-host
-  src/main.cpp src/host.cpp src/pipeline.cpp src/media/encoders.cpp src/webrtc/viewer_link.cpp)
-target_link_libraries(stream-lan-host PRIVATE stream-lan-core datachannel-static OpenSSL::Crypto)
+  src/main.cpp src/host.cpp src/pipeline.cpp src/media/encoders.cpp src/webrtc/viewer_link.cpp
+  src/random_id.cpp src/remote_signaling.cpp src/server/web_server.cpp
+  ${CMAKE_CURRENT_BINARY_DIR}/web_assets.cpp)
+target_link_libraries(stream-lan-host PRIVATE
+  stream-lan-core datachannel-static OpenSSL::Crypto stream-lan-civetweb)
 stream_lan_warnings(stream-lan-host)
 
 # Each OS gets its own capture and encode backends; the rest of the host only sees

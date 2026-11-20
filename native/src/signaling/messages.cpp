@@ -47,7 +47,8 @@ std::optional<SignalData> signal_data(const json& data) {
     const auto* description = child(data, "description");
     const auto type = description != nullptr ? text(*description, "type") : std::nullopt;
 
-    if (!type) {
+    if (!type ||
+        (*type != "offer" && *type != "answer" && *type != "pranswer" && *type != "rollback")) {
       return std::nullopt;
     }
 
@@ -147,6 +148,90 @@ std::optional<ServerMessage> single_field(const json& message, const std::string
   return std::nullopt;
 }
 
+constexpr std::size_t kMaxIdLength = 64;
+constexpr std::size_t kMaxNickname = 32;
+constexpr std::string_view kInviteAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+constexpr std::size_t kInviteLength = 8;
+
+bool is_id(const std::optional<std::string>& value, std::string_view prefix) {
+  return value && value->size() <= kMaxIdLength && value->starts_with(prefix);
+}
+
+// Valibot's hexColor: #RGB, #RGBA, #RRGGBB or #RRGGBBAA.
+bool is_hex_color(const std::string& value) {
+  const auto digits = value.size() - 1;
+
+  return value.starts_with('#') && (digits == 3 || digits == 4 || digits == 6 || digits == 8) &&
+         value.find_first_not_of("0123456789abcdefABCDEF", 1) == std::string::npos;
+}
+
+// JavaScript counts UTF-16 units: one per code point, two above the BMP (4-byte UTF-8).
+std::size_t js_length(std::string_view value) {
+  std::size_t units = 0;
+
+  for (const char c : value) {
+    const auto byte = static_cast<unsigned char>(c);
+    units += (byte & 0xC0U) == 0x80U ? 0 : (byte >= 0xF0U ? 2 : 1);
+  }
+
+  return units;
+}
+
+std::optional<Profile> profile_of(const json* profile) {
+  auto nickname = profile != nullptr ? text(*profile, "nickname") : std::nullopt;
+  auto color = profile != nullptr ? text(*profile, "color") : std::nullopt;
+
+  if (!nickname || !color || !is_hex_color(*color)) {
+    return std::nullopt;
+  }
+
+  // ponytail: trims ASCII whitespace only, where JavaScript's trim also takes Unicode spaces.
+  const auto first = nickname->find_first_not_of(" \t\n\r\f\v");
+  const auto last = nickname->find_last_not_of(" \t\n\r\f\v");
+  auto trimmed =
+      first == std::string::npos ? std::string() : nickname->substr(first, last - first + 1);
+
+  if (trimmed.empty() || js_length(trimmed) > kMaxNickname) {
+    return std::nullopt;
+  }
+
+  return Profile{std::move(trimmed), std::move(*color)};
+}
+
+std::optional<ClientMessage> hello_message(const json& message) {
+  auto client_id = text(message, "clientId");
+  auto profile = profile_of(child(message, "profile"));
+
+  if (!is_id(client_id, "cli_") || !profile) {
+    return std::nullopt;
+  }
+
+  return Hello{std::move(*client_id), std::move(*profile)};
+}
+
+std::optional<ClientMessage> join_message(const json& message) {
+  auto code = text(message, "inviteCode");
+
+  if (!code || code->size() != kInviteLength ||
+      code->find_first_not_of(kInviteAlphabet) != std::string::npos) {
+    return std::nullopt;
+  }
+
+  return JoinRoom{std::move(*code)};
+}
+
+std::optional<ClientMessage> signal_to(const json& message) {
+  auto to = text(message, "to");
+  const auto* data = child(message, "data");
+  auto parsed = data != nullptr ? signal_data(*data) : std::nullopt;
+
+  if (!is_id(to, "peer_") || !parsed) {
+    return std::nullopt;
+  }
+
+  return SignalTo{std::move(*to), std::move(*parsed)};
+}
+
 }  // namespace
 
 std::string hello(std::string_view client_id, const Profile& profile) {
@@ -166,6 +251,47 @@ std::string stream_state(bool sharing) {
 
 std::string signal(std::string_view to, const SignalData& data) {
   return json{{"data", to_json(data)}, {"to", to}, {"type", "signal"}}.dump();
+}
+
+std::string forwarded_signal(std::string_view from, const SignalData& data) {
+  return json{{"data", to_json(data)}, {"from", from}, {"type", "signal"}}.dump();
+}
+
+std::optional<ClientMessage> parse_client_message(std::string_view raw) {
+  const auto message = json::parse(raw.begin(), raw.end(), nullptr, false);
+
+  if (message.is_discarded() || !message.is_object()) {
+    return std::nullopt;
+  }
+
+  const auto type = text(message, "type").value_or("");
+
+  if (type == "hello") {
+    return hello_message(message);
+  }
+
+  if (type == "join-room") {
+    return join_message(message);
+  }
+
+  if (type == "signal") {
+    return signal_to(message);
+  }
+
+  if (type == "list-rooms") {
+    return ListRooms{};
+  }
+
+  if (type == "leave-room") {
+    return LeaveRoom{};
+  }
+
+  if (type == "create-room" || type == "resume-host" || type == "stream-state" ||
+      type == "kick-peer") {
+    return HostCommand{};
+  }
+
+  return std::nullopt;
 }
 
 std::optional<ServerMessage> parse_server_message(std::string_view raw) {
