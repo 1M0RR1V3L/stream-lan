@@ -28,7 +28,7 @@ const PrivateSwitch = () => (
     />
     <span
       aria-hidden
-      className="bg-input peer-checked:bg-primary peer-focus-visible:ring-ring after:bg-foreground peer-checked:after:bg-background relative h-5 w-9 rounded-full transition-colors duration-150 ease-[cubic-bezier(0.77,0,0.175,1)] peer-focus-visible:ring-1 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:transition-[translate,background-color] after:duration-150 after:ease-[cubic-bezier(0.77,0,0.175,1)] peer-checked:after:translate-x-4 motion-reduce:after:transition-[background-color]"
+      className="bg-muted-foreground peer-checked:bg-primary peer-focus-visible:ring-ring after:bg-background peer-checked:after:bg-primary-foreground relative h-5 w-9 rounded-full transition-colors duration-150 ease-[cubic-bezier(0.77,0,0.175,1)] peer-focus-visible:ring-1 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:transition-[translate,background-color] after:duration-150 after:ease-[cubic-bezier(0.77,0,0.175,1)] peer-checked:after:translate-x-4 motion-reduce:after:transition-[background-color]"
     />
     <span className="grid">
       <span className={PRIVATE_ONLY}>Private</span>

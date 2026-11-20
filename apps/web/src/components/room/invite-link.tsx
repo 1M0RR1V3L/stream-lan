@@ -18,7 +18,7 @@ const COPY_DEBOUNCE_MS = 300;
 
 const FLASHES = {
   copied: { label: "Copied", tone: "bg-emerald-700" },
-  failed: { label: "Failed", tone: "bg-destructive" },
+  failed: { label: "Failed", tone: "bg-red-700" },
 } as const;
 
 const IDLE: CopyState = { at: -COPY_DEBOUNCE_MS, result: "idle" };
