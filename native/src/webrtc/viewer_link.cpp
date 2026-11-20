@@ -17,7 +17,8 @@ constexpr const char* kStreamId = "stream-lan";
 // With BUNDLE every m-line shares one transport, so a candidate without a mid still lands.
 constexpr const char* kFirstMid = "video";
 
-std::shared_ptr<rtc::Track> add_video(rtc::PeerConnection& connection) {
+std::shared_ptr<rtc::Track> add_video(rtc::PeerConnection& connection,
+                                      std::function<void()> on_keyframe_request) {
   auto media = rtc::Description::Video("video", rtc::Description::Direction::SendOnly);
   media.addH264Codec(kVideoPayload);
   media.addSSRC(kVideoSsrc, "video", kStreamId, "video");
@@ -27,9 +28,10 @@ std::shared_ptr<rtc::Track> add_video(rtc::PeerConnection& connection) {
       kVideoSsrc, "video", static_cast<std::uint8_t>(kVideoPayload),
       rtc::H264RtpPacketizer::ClockRate);
   auto packetizer =
-      std::make_shared<rtc::H264RtpPacketizer>(rtc::NalUnit::Separator::Length, config);
+      std::make_shared<rtc::H264RtpPacketizer>(rtc::NalUnit::Separator::StartSequence, config);
   packetizer->addToChain(std::make_shared<rtc::RtcpSrReporter>(config));
   packetizer->addToChain(std::make_shared<rtc::RtcpNackResponder>());
+  packetizer->addToChain(std::make_shared<rtc::PliHandler>(std::move(on_keyframe_request)));
   track->setMediaHandler(packetizer);
 
   return track;
@@ -63,7 +65,7 @@ void send_frame(rtc::Track& track, const media::Bytes& data, std::chrono::durati
 
 }  // namespace
 
-ViewerLink::ViewerLink(Send send) {
+ViewerLink::ViewerLink(Send send, std::function<void()> on_keyframe_request) {
   rtc::Configuration config;
   // Offers go out only after both tracks exist, in one description.
   config.disableAutoNegotiation = true;
@@ -76,7 +78,7 @@ ViewerLink::ViewerLink(Send send) {
     send(signaling::Candidate{candidate.candidate(), candidate.mid()});
   });
 
-  video_ = add_video(*connection_);
+  video_ = add_video(*connection_, std::move(on_keyframe_request));
   audio_ = add_audio(*connection_);
   connection_->setLocalDescription();
 }
@@ -110,26 +112,14 @@ void ViewerLink::receive(const signaling::SignalData& data) {
   }
 }
 
-void ViewerLink::send_video(const media::VideoFrame& frame, const media::Bytes& parameter_sets,
-                            std::chrono::duration<double> at) {
-  if (!video_->isOpen()) {
+void ViewerLink::send_video(const media::VideoFrame& frame, std::chrono::duration<double> at) {
+  if (!video_->isOpen() || (waiting_keyframe_ && !frame.keyframe)) {
     return;
   }
 
-  if (!waiting_keyframe_) {
-    send_frame(*video_, frame.data, at);
-    return;
-  }
-
-  if (!frame.keyframe) {
-    return;
-  }
-
-  // The SPS and PPS can live in an earlier frame of the loop; the decoder needs them first.
-  media::Bytes first = frame.parameter_sets.empty() ? parameter_sets : media::Bytes{};
-  first.insert(first.end(), frame.data.begin(), frame.data.end());
-  send_frame(*video_, first, at);
+  // The encoder writes SPS and PPS in front of every IDR, so the first one is enough.
   waiting_keyframe_ = false;
+  send_frame(*video_, frame.data, at);
 }
 
 void ViewerLink::send_audio(const media::Bytes& packet, std::chrono::duration<double> at) {

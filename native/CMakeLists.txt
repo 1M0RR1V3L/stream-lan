@@ -37,6 +37,26 @@ FetchContent_MakeAvailable(libdatachannel nlohmann_json)
 # libdatachannel finds OpenSSL in its own scope; the host needs it too, for the client id.
 find_package(OpenSSL REQUIRED)
 
+# FFmpeg drives every hardware encoder (NVENC, AMF, Quick Sync, VA-API, Media Foundation).
+# Linux uses the distro's build, which matches its libva and GPU drivers; Windows uses a
+# pinned LGPL shared build, loaded as DLLs next to the executable.
+if(WIN32)
+  FetchContent_Declare(
+    ffmpeg
+    URL https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n9.0.2-39-g7adfbe40dc-win64-lgpl-shared-9.0.zip
+    URL_HASH SHA256=e907b01fa4783913151237e37df2a10fa97d99a1598a021bf59d4ae62ffed4c0)
+  FetchContent_MakeAvailable(ffmpeg)
+  add_library(stream-lan-ffmpeg INTERFACE)
+  target_include_directories(stream-lan-ffmpeg SYSTEM INTERFACE ${ffmpeg_SOURCE_DIR}/include)
+  target_link_libraries(stream-lan-ffmpeg INTERFACE
+    ${ffmpeg_SOURCE_DIR}/lib/avcodec.lib ${ffmpeg_SOURCE_DIR}/lib/avutil.lib
+    ${ffmpeg_SOURCE_DIR}/lib/swscale.lib)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(LINUX_MEDIA REQUIRED IMPORTED_TARGET
+    libavcodec libavutil libswscale libpipewire-0.3 libsystemd)
+endif()
+
 # Warnings fail the build, as they do in the web workspace.
 function(stream_lan_warnings target)
   if(MSVC)
@@ -47,27 +67,30 @@ function(stream_lan_warnings target)
 endfunction()
 
 # Pure code with no network or OS calls, shared by the host and the tests.
-add_library(stream-lan-core STATIC src/signaling/messages.cpp src/media/samples.cpp)
+add_library(stream-lan-core STATIC
+  src/signaling/messages.cpp src/media/h264.cpp src/media/test_pattern.cpp)
 target_include_directories(stream-lan-core PUBLIC src)
 target_link_libraries(stream-lan-core PUBLIC nlohmann_json::nlohmann_json)
 stream_lan_warnings(stream-lan-core)
 
-add_executable(stream-lan-host src/main.cpp src/host.cpp src/webrtc/viewer_link.cpp)
+add_executable(stream-lan-host
+  src/main.cpp src/host.cpp src/pipeline.cpp src/media/encoders.cpp src/webrtc/viewer_link.cpp)
 target_link_libraries(stream-lan-host PRIVATE stream-lan-core datachannel-static OpenSSL::Crypto)
-# ponytail: the first milestone streams libdatachannel's pre-encoded samples from the fetched
-# source tree, so this binary only runs on the machine that built it; real capture replaces it.
-target_compile_definitions(stream-lan-host PRIVATE
-  STREAM_LAN_SAMPLES_DIR="${libdatachannel_SOURCE_DIR}/examples/streamer/samples")
 stream_lan_warnings(stream-lan-host)
 
 # Each OS gets its own capture and encode backends; the rest of the host only sees
 # the interfaces in src/platform/platform.hpp.
 if(WIN32)
   target_sources(stream-lan-host PRIVATE src/platform/windows/platform.cpp)
+  target_link_libraries(stream-lan-host PRIVATE stream-lan-ffmpeg)
   # Keeps <windows.h> from defining min/max macros and pulling in rarely used headers.
   target_compile_definitions(stream-lan-host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  add_custom_command(TARGET stream-lan-host POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${ffmpeg_SOURCE_DIR}/bin $<TARGET_FILE_DIR:stream-lan-host>)
 else()
-  target_sources(stream-lan-host PRIVATE src/platform/linux/platform.cpp)
+  target_sources(stream-lan-host PRIVATE
+    src/platform/linux/platform.cpp src/platform/linux/portal.cpp src/platform/linux/spa_params.c)
+  target_link_libraries(stream-lan-host PRIVATE PkgConfig::LINUX_MEDIA)
 endif()
 
 enable_testing()

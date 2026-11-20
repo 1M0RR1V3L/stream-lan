@@ -2,9 +2,13 @@
 #include <initializer_list>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <span>
 #include <variant>
+#include <vector>
 
-#include "media/samples.hpp"
+#include "media/audio_chunker.hpp"
+#include "media/h264.hpp"
+#include "media/test_pattern.hpp"
 #include "signaling/messages.hpp"
 
 namespace {
@@ -79,22 +83,48 @@ void builds_frames_the_server_accepts() {
   check(!candidate["data"]["candidate"].contains("sdpMid"), "empty mid is left out");
 }
 
-void splits_length_prefixed_units() {
-  // SPS (type 7, 2 bytes) then IDR slice (type 5, 1 byte).
-  const auto frame = media::video_frame(bytes({0, 0, 0, 2, 0x67, 0x42, 0, 0, 0, 1, 0x65}));
+void finds_keyframes_in_annex_b() {
+  // 4-byte start code + SPS, 3-byte start code + PPS, 4-byte start code + IDR slice.
+  const auto key = media::video_frame(
+      bytes({0, 0, 0, 1, 0x67, 0x42, 0, 0, 1, 0x68, 0xCE, 0, 0, 0, 1, 0x65, 0x88}));
+  check(key && key->keyframe, "IDR marks a keyframe");
+  check(media::nal_types(key->data) == std::vector<std::uint8_t>{7, 8, 5}, "every unit type");
 
-  check(frame && frame->keyframe, "IDR marks a keyframe");
-  check(frame && frame->parameter_sets == bytes({0, 0, 0, 2, 0x67, 0x42}), "SPS kept with prefix");
-
-  const auto delta = media::video_frame(bytes({0, 0, 0, 1, 0x41}));
-  check(delta && !delta->keyframe && delta->parameter_sets.empty(), "P slice is not a keyframe");
+  const auto delta = media::video_frame(bytes({0, 0, 0, 1, 0x41, 0x9A}));
+  check(delta && !delta->keyframe, "P slice is not a keyframe");
+  check(!media::video_frame(bytes({0x65, 0x88, 0, 0})), "no start code");
+  check(!media::video_frame({}), "empty frame");
+  // A start code as the last bytes has no header to read.
+  check(media::nal_types(bytes({0, 0, 1})).empty(), "truncated unit");
 }
 
-void refuses_broken_frames() {
-  check(!media::split_nal_units(bytes({0, 0, 0, 9, 0x65})), "length past the end");
-  check(!media::split_nal_units(bytes({0, 0, 0, 0})), "empty unit");
-  check(!media::split_nal_units(bytes({0, 0, 1})), "truncated prefix");
-  check(!media::video_frame({}), "empty frame");
+void regroups_audio_into_fixed_frames() {
+  media::AudioChunker chunker(4);
+  std::vector<std::vector<float>> frames;
+  const auto collect = [&](std::span<const float> frame) { frames.emplace_back(frame.begin(), frame.end()); };
+
+  const std::vector<float> first{1, 2, 3};
+  const std::vector<float> second{4, 5, 6, 7, 8, 9};
+  chunker.push(first, collect);
+  check(frames.empty(), "a partial frame waits");
+  chunker.push(second, collect);
+  check(frames.size() == 2 && frames[0] == std::vector<float>{1, 2, 3, 4} &&
+            frames[1] == std::vector<float>{5, 6, 7, 8},
+        "frames keep order across pushes");
+  chunker.push(std::vector<float>{10, 11, 12}, collect);
+  check(frames.size() == 3 && frames[2] == std::vector<float>{9, 10, 11, 12}, "remainder carries over");
+}
+
+void moves_the_test_pattern() {
+  constexpr int width = 128;
+  constexpr int height = 72;
+  media::Bytes a(static_cast<std::size_t>(width * height * 4));
+  media::Bytes b(a.size());
+  media::paint_test_pattern(a, width, height, 0);
+  media::paint_test_pattern(b, width, height, 1);
+
+  check(a != b, "consecutive ticks differ");
+  check(a[3] == std::byte{0xFF}, "x byte is opaque");
 }
 
 }  // namespace
@@ -105,8 +135,9 @@ int main() {
   lists_viewers_already_in_the_room();
   rejects_what_it_cannot_use();
   builds_frames_the_server_accepts();
-  splits_length_prefixed_units();
-  refuses_broken_frames();
+  finds_keyframes_in_annex_b();
+  regroups_audio_into_fixed_frames();
+  moves_the_test_pattern();
 
   std::cout << (failures == 0 ? "all checks passed\n" : "checks failed\n");
 

@@ -1,12 +1,13 @@
+#include <charconv>
 #include <csignal>
-#include <filesystem>
 #include <iostream>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
 
 #include "host.hpp"
-#include "media/samples.hpp"
+#include "pipeline.hpp"
 #include "platform/platform.hpp"
 
 namespace {
@@ -15,18 +16,53 @@ volatile std::sig_atomic_t stop_requested = 0;
 
 void request_stop(int /*signal*/) { stop_requested = 1; }
 
+constexpr std::int64_t kMegabit = 1'000'000;
+constexpr std::int64_t kAudioBitrate = 128'000;
+constexpr int kTestWidth = 1920;
+constexpr int kTestHeight = 1080;
+
 struct Arguments {
   std::string server = "ws://127.0.0.1:3001/ws";
   std::string nickname = "Native host";
-  std::filesystem::path samples = STREAM_LAN_SAMPLES_DIR;
+  std::string source = "screen";
+  int fps = 60;
+  int megabits = 20;
+  bool audio = true;
   bool help = false;
 };
 
 constexpr std::string_view kUsage =
-    "usage: stream-lan-host [--server <ws-url>] [--nickname <name>] [--samples <dir>]\n"
-    "  --server    signaling WebSocket (default ws://127.0.0.1:3001/ws)\n"
-    "  --nickname  name viewers see (default \"Native host\")\n"
-    "  --samples   libdatachannel streamer samples, with h264/ and opus/\n";
+    "usage: stream-lan-host [options]\n"
+    "  --server <ws-url>   signaling WebSocket (default ws://127.0.0.1:3001/ws)\n"
+    "  --nickname <name>   name viewers see (default \"Native host\")\n"
+    "  --source <kind>     screen (asks the desktop which one) or test (a pattern)\n"
+    "  --fps <n>           capture and encode rate (default 60)\n"
+    "  --bitrate <mbit>    video bitrate in Mbit/s (default 20)\n"
+    "  --no-audio          leave system audio out\n";
+
+bool parse_number(std::string_view text, int& out) {
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
+
+  return error == std::errc{} && end == text.data() + text.size() && out > 0;
+}
+
+bool parse_option(std::string_view flag, std::string_view value, Arguments& out) {
+  if (flag == "--server") {
+    out.server = value;
+  } else if (flag == "--nickname") {
+    out.nickname = value;
+  } else if (flag == "--source" && (value == "screen" || value == "test")) {
+    out.source = value;
+  } else if (flag == "--fps") {
+    return parse_number(value, out.fps);
+  } else if (flag == "--bitrate") {
+    return parse_number(value, out.megabits);
+  } else {
+    return false;
+  }
+
+  return true;
+}
 
 bool parse(std::span<char*> args, Arguments& out) {
   for (std::size_t i = 1; i < args.size(); ++i) {
@@ -34,22 +70,9 @@ bool parse(std::span<char*> args, Arguments& out) {
 
     if (flag == "--help" || flag == "-h") {
       out.help = true;
-      continue;
-    }
-
-    if (i + 1 >= args.size()) {
-      return false;
-    }
-
-    const std::string value = args[++i];
-
-    if (flag == "--server") {
-      out.server = value;
-    } else if (flag == "--nickname") {
-      out.nickname = value;
-    } else if (flag == "--samples") {
-      out.samples = value;
-    } else {
+    } else if (flag == "--no-audio") {
+      out.audio = false;
+    } else if (i + 1 >= args.size() || !parse_option(flag, args[++i], out)) {
       return false;
     }
   }
@@ -57,21 +80,9 @@ bool parse(std::span<char*> args, Arguments& out) {
   return true;
 }
 
-std::vector<stream_lan::media::VideoFrame> load_video(const std::filesystem::path& directory) {
-  std::vector<stream_lan::media::VideoFrame> frames;
-
-  for (auto& sample : stream_lan::media::load_samples(directory, ".h264")) {
-    if (auto frame = stream_lan::media::video_frame(std::move(sample))) {
-      frames.push_back(std::move(*frame));
-    }
-  }
-
-  return frames;
-}
-
 }  // namespace
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
   // Piped to a log or a supervisor, stdout would otherwise hold the invite code in a buffer.
   std::cout << std::unitbuf;
   Arguments arguments;
@@ -81,22 +92,37 @@ int main(int argc, char** argv) {
     return arguments.help ? 0 : 2;
   }
 
-  auto video = load_video(arguments.samples / "h264");
-  auto audio = stream_lan::media::load_samples(arguments.samples / "opus", ".opus");
-
-  if (video.empty() || audio.empty()) {
-    std::cerr << "no samples in " << arguments.samples.string() << '\n';
-    return 1;
-  }
-
-  std::cout << "stream-lan-host (" << stream_lan::platform::name() << "), " << video.size()
-            << " video frames, " << audio.size() << " audio packets\n";
-
+  std::cout << "stream-lan-host (" << stream_lan::platform::name() << ")\n";
   std::signal(SIGINT, request_stop);
   std::signal(SIGTERM, request_stop);
 
-  stream_lan::Host host({arguments.server, {arguments.nickname, "#22c55e"}, std::move(video),
-                         std::move(audio)});
+  // Declared before the captures, so captures stop first and never call into a dead host.
+  stream_lan::Host host({arguments.server, {arguments.nickname, "#22c55e"}});
+  stream_lan::VideoPipeline video(host, arguments.fps, arguments.megabits * kMegabit);
+  std::unique_ptr<stream_lan::AudioPipeline> audio;
+  std::unique_ptr<stream_lan::platform::Capture> audio_capture;
+
+  if (arguments.audio) {
+    try {
+      audio = std::make_unique<stream_lan::AudioPipeline>(host, kAudioBitrate);
+      audio_capture = stream_lan::platform::capture_system_audio(
+          [&audio](std::span<const float> samples) { audio->on_samples(samples); });
+    } catch (const std::exception& error) {
+      std::cerr << "streaming without audio: " << error.what() << '\n';
+    }
+  }
+
+  const auto on_frame = [&video](const stream_lan::platform::RawFrame& frame) {
+    video.on_frame(frame);
+  };
+  const auto screen = arguments.source == "test"
+                          ? std::unique_ptr<stream_lan::platform::Capture>(
+                                std::make_unique<stream_lan::TestPattern>(kTestWidth, kTestHeight,
+                                                                          arguments.fps, on_frame))
+                          : stream_lan::platform::capture_screen(arguments.fps, on_frame);
 
   return host.run(stop_requested);
+} catch (const std::exception& error) {
+  std::cerr << "stream-lan-host: " << error.what() << '\n';
+  return 1;
 }

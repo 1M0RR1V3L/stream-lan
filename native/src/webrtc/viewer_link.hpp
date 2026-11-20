@@ -5,7 +5,7 @@
 #include <functional>
 #include <memory>
 
-#include "media/samples.hpp"
+#include "media/h264.hpp"
 #include "signaling/messages.hpp"
 
 namespace rtc {
@@ -21,7 +21,8 @@ class ViewerLink {
  public:
   using Send = std::function<void(const signaling::SignalData&)>;
 
-  explicit ViewerLink(Send send);
+  // `on_keyframe_request` runs when the viewer's decoder asks for a fresh picture (PLI).
+  ViewerLink(Send send, std::function<void()> on_keyframe_request);
   ~ViewerLink();
   ViewerLink(const ViewerLink&) = delete;
   ViewerLink& operator=(const ViewerLink&) = delete;
@@ -29,8 +30,7 @@ class ViewerLink {
   void receive(const signaling::SignalData& data);
 
   // `at` is the stream clock; every viewer gets the same one, so their timestamps agree.
-  void send_video(const media::VideoFrame& frame, const media::Bytes& parameter_sets,
-                  std::chrono::duration<double> at);
+  void send_video(const media::VideoFrame& frame, std::chrono::duration<double> at);
   void send_audio(const media::Bytes& packet, std::chrono::duration<double> at);
 
  private:

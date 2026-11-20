@@ -3,7 +3,6 @@
 #include <openssl/rand.h>
 
 #include <array>
-#include <chrono>
 #include <iostream>
 #include <rtc/rtc.hpp>
 #include <stdexcept>
@@ -16,13 +15,6 @@
 namespace stream_lan {
 
 namespace {
-
-using std::chrono::duration;
-using std::chrono::steady_clock;
-
-// libdatachannel's samples: 30 video frames and 50 Opus packets (20 ms) per second.
-constexpr double kVideoInterval = 1.0 / 30.0;
-constexpr double kAudioInterval = 0.020;
 
 // The clientId is the session credential (protocol.ts), so it comes from a CSPRNG, in
 // the same `cli_` + 21 URL-safe characters shape as nanoid.
@@ -49,18 +41,6 @@ std::string formatted(const std::string& code) {
   return code.size() == 8 ? code.substr(0, 4) + "-" + code.substr(4) : code;
 }
 
-template <typename Send>
-void pace(const std::stop_token& stop, double interval, Send send_next) {
-  const auto start = steady_clock::now();
-
-  for (std::uint64_t tick = 0; !stop.stop_requested(); ++tick) {
-    const duration<double> at{interval * static_cast<double>(tick)};
-    send_next(tick, at);
-    std::this_thread::sleep_until(start + std::chrono::duration_cast<steady_clock::duration>(
-                                              duration<double>{interval * static_cast<double>(tick + 1)}));
-  }
-}
-
 }  // namespace
 
 Host::Host(HostOptions options) : options_(std::move(options)) {}
@@ -85,19 +65,32 @@ int Host::run(const volatile std::sig_atomic_t& stop) {
   std::cout << "connecting to " << options_.server_url << '\n';
   socket_->open(options_.server_url);
 
-  {
-    std::jthread video([this](const std::stop_token& token) { video_loop(token); });
-    std::jthread audio([this](const std::stop_token& token) { audio_loop(token); });
-
-    while (stop == 0 && !closed_) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    }
+  while (stop == 0 && !closed_) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }
 
   close_all();
   socket_->close();
 
   return stop != 0 && !failed_ ? 0 : 1;
+}
+
+bool Host::has_viewers() {
+  const std::lock_guard lock(mutex_);
+
+  return !viewers_.empty();
+}
+
+void Host::broadcast_video(const media::VideoFrame& frame, std::chrono::duration<double> at) {
+  for (const auto& link : viewers()) {
+    link->send_video(frame, at);
+  }
+}
+
+void Host::broadcast_audio(const media::Bytes& packet, std::chrono::duration<double> at) {
+  for (const auto& link : viewers()) {
+    link->send_audio(packet, at);
+  }
 }
 
 void Host::on_message(const std::string& raw) {
@@ -126,15 +119,7 @@ void Host::handle(const signaling::ServerMessage& message) {
         } else if constexpr (std::is_same_v<T, signaling::PeerLeft>) {
           close_viewer(value.peer_id);
         } else if constexpr (std::is_same_v<T, signaling::Signal>) {
-          std::shared_ptr<webrtc::ViewerLink> link;
-          {
-            const std::lock_guard lock(mutex_);
-            const auto it = viewers_.find(value.from);
-            link = it != viewers_.end() ? it->second : nullptr;
-          }
-          if (link) {
-            link->receive(value.data);
-          }
+          relay(value);
         } else if constexpr (std::is_same_v<T, signaling::Error>) {
           std::cerr << "server error " << value.code << ": " << value.message << '\n';
         } else if constexpr (std::is_same_v<T, signaling::RoomClosed>) {
@@ -146,13 +131,24 @@ void Host::handle(const signaling::ServerMessage& message) {
       message);
 }
 
+void Host::relay(const signaling::Signal& signal) {
+  std::shared_ptr<webrtc::ViewerLink> link;
+  {
+    const std::lock_guard lock(mutex_);
+    const auto it = viewers_.find(signal.from);
+    link = it != viewers_.end() ? it->second : nullptr;
+  }
+
+  if (link) {
+    link->receive(signal.data);
+  }
+}
+
 void Host::open_viewer(const std::string& peer_id) {
-  // ponytail: the samples carry a keyframe every 250 frames and cannot make one on demand,
-  // so the first picture takes up to ~8 s; a real encoder answers the viewer's PLI instead.
-  std::cout << "viewer joined: " << peer_id << " (first picture within ~8 s)\n";
-  auto link = std::make_shared<webrtc::ViewerLink>([this, peer_id](const auto& data) {
-    send(signaling::signal(peer_id, data));
-  });
+  std::cout << "viewer joined: " << peer_id << '\n';
+  auto link = std::make_shared<webrtc::ViewerLink>(
+      [this, peer_id](const auto& data) { send(signaling::signal(peer_id, data)); },
+      [this] { keyframe_requested_ = true; });
 
   // A viewer the server lists again (after a host resume) starts over with a new link.
   std::shared_ptr<webrtc::ViewerLink> replaced;
@@ -160,6 +156,8 @@ void Host::open_viewer(const std::string& peer_id) {
     const std::lock_guard lock(mutex_);
     replaced = std::exchange(viewers_[peer_id], std::move(link));
   }
+  // The new viewer's decoder needs an IDR before anything else shows.
+  keyframe_requested_ = true;
 }
 
 void Host::close_viewer(const std::string& peer_id) {
@@ -199,32 +197,6 @@ void Host::send(const std::string& frame) {
   if (socket_ && socket_->isOpen()) {
     socket_->send(frame);
   }
-}
-
-void Host::video_loop(const std::stop_token& stop) {
-  media::Bytes parameter_sets;
-
-  pace(stop, kVideoInterval, [&](std::uint64_t tick, duration<double> at) {
-    const auto& frame = options_.video[tick % options_.video.size()];
-
-    if (!frame.parameter_sets.empty()) {
-      parameter_sets = frame.parameter_sets;
-    }
-
-    for (const auto& link : viewers()) {
-      link->send_video(frame, parameter_sets, at);
-    }
-  });
-}
-
-void Host::audio_loop(const std::stop_token& stop) {
-  pace(stop, kAudioInterval, [&](std::uint64_t tick, duration<double> at) {
-    const auto& packet = options_.audio[tick % options_.audio.size()];
-
-    for (const auto& link : viewers()) {
-      link->send_audio(packet, at);
-    }
-  });
 }
 
 }  // namespace stream_lan
