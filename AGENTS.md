@@ -71,8 +71,10 @@ Run everything through mise: `mise exec -- pnpm <script>`, also `git commit` and
 - The user runs `pnpm dev` and Caddy (`caddy run --config web/Caddyfile`). Never start
   them, a watcher, or the server yourself.
 - Native host, from `native/`: `mise exec -- cmake --preset windows` (or `linux`), then
-  `mise exec -- cmake --build --preset windows-debug` (or `linux-debug`). The C++
-  compiler is not managed by mise.
+  `mise exec -- cmake --build --preset windows-debug` (or `linux-debug`), then
+  `ctest --test-dir build/<preset> -C Debug --output-on-failure`. The C++ compiler is
+  not managed by mise. Keep code without network or OS calls in `stream-lan-core`, so the
+  tests cover it.
 
 ## Tests
 

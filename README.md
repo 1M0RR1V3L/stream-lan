@@ -109,12 +109,12 @@ mise exec -- pnpm test
 
 ## Host nativo
 
-Fica em `native/` e, por enquanto, é só o esqueleto: compila nos dois sistemas e escolhe o backend do SO. Os espectadores continuam no navegador.
+Fica em `native/`. Por enquanto, ele entra numa sala do servidor de sinalização e transmite um vídeo de teste (os samples H.264 + Opus da libdatachannel) para os espectadores no navegador. A captura de tela vem na próxima camada (DECISIONS.md, seção 13).
 
 Pré-requisitos fora do mise:
 
-- **Windows:** Visual Studio 2022 ou mais novo (basta o Build Tools) com a carga "Desenvolvimento para desktop com C++".
-- **Linux:** GCC 13+ ou Clang 17+ (`sudo apt install build-essential` no Ubuntu).
+- **Windows:** Visual Studio 2022 ou mais novo (basta o Build Tools) com a carga "Desenvolvimento para desktop com C++". Também o OpenSSL 3, onde o CMake encontra (`C:\Program Files\OpenSSL`).
+- **Linux:** GCC 13+ ou Clang 17+ e os headers do OpenSSL (`sudo apt install build-essential libssl-dev` no Ubuntu).
 
 ```bash
 cd native
@@ -122,4 +122,13 @@ mise exec -- cmake --preset windows                 # ou: --preset linux
 mise exec -- cmake --build --preset windows-debug   # ou: linux-debug
 ```
 
-O executável sai em `native/build/<preset>/<Debug|Release>/stream-lan-host`.
+O primeiro `cmake --preset` baixa a libdatachannel e as dependências dela, e leva alguns minutos.
+
+Com o `pnpm dev` rodando, transmita para uma sala nova:
+
+```bash
+./build/linux/Debug/stream-lan-host
+ctest --test-dir build/linux -C Debug --output-on-failure
+```
+
+O host imprime o código de convite. Abra `/r/<código>` no app web. A primeira imagem leva até ~8 s, porque os samples só têm keyframe a cada 250 frames. Use `--server` para outro endereço de sinalização e `--help` para as opções.
