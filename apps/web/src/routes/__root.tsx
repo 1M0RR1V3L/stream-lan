@@ -1,6 +1,7 @@
 import { Link, Outlet, createRootRoute } from "@tanstack/react-router";
 import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
 
+import ThemeToggle from "@/components/theme-toggle";
 import { useSignaling } from "@/realtime/hooks";
 
 export const Route = createRootRoute({
@@ -15,7 +16,10 @@ function RootLayout() {
         <Link to="/" className="text-sm font-semibold">
           stream-lan
         </Link>
-        <ConnectionBadge />
+        <div className="flex items-center gap-3">
+          <ConnectionBadge />
+          <ThemeToggle />
+        </div>
       </header>
       <main className="flex flex-1 flex-col gap-6">
         <Outlet />

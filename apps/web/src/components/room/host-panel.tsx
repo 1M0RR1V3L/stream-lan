@@ -1,17 +1,14 @@
 import { formatInviteCode } from "@stream-lan/shared";
 import type { RoomState } from "@stream-lan/shared";
 import { Button, buttonVariants } from "@stream-lan/ui/components/button";
-import { Input } from "@stream-lan/ui/components/input";
 import { Link } from "@tanstack/react-router";
 
-import { shareLink } from "@/lib/share-link";
 import { signaling, useBroadcast } from "@/realtime/hooks";
 import type { Notice } from "@/realtime/state";
 
+import InviteLink from "./invite-link";
 import PeerName from "./peer-name";
 import ShareControls from "./share-controls";
-
-const LINK_INPUT_ID = "room-link";
 
 const ViewerList = (props: { room: RoomState }) => {
   const { viewers, maxViewers } = props.room;
@@ -54,21 +51,8 @@ const ViewerList = (props: { room: RoomState }) => {
   );
 };
 
-function copy(text: string) {
-  // Viewers on plain HTTP have no clipboard API; selecting the link leaves Ctrl+C to them.
-  navigator.clipboard.writeText(text).catch(() => {
-    document.querySelector<HTMLInputElement>(`#${LINK_INPUT_ID}`)?.select();
-  });
-}
-
 const HostPanel = (props: { room: RoomState; notice: Notice | undefined }) => {
   const display = formatInviteCode(props.room.inviteCode);
-
-  const link = shareLink(
-    `/r/${display}`,
-    location.href,
-    import.meta.env.VITE_ZEROTIER_HOST
-  );
 
   return (
     <section className="flex flex-col gap-6">
@@ -82,23 +66,7 @@ const HostPanel = (props: { room: RoomState; notice: Notice | undefined }) => {
         </span>
       </div>
 
-      <div className="flex max-w-md gap-2">
-        {/* Readable and selectable, so the link can be copied by hand if the clipboard is blocked. */}
-        <Input
-          id={LINK_INPUT_ID}
-          readOnly
-          value={link}
-          aria-label="Room link"
-        />
-        <Button
-          variant="outline"
-          onClick={() => {
-            copy(link);
-          }}
-        >
-          Copy link
-        </Button>
-      </div>
+      <InviteLink path={`/r/${display}`} />
 
       <ShareControls />
 
