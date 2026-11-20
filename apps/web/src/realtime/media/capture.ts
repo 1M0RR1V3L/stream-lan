@@ -76,6 +76,12 @@ export function mediaFailure(
   return new CaptureError(known ?? fallback, { cause: error });
 }
 
+export function stopAll(tracks: MediaStreamTrack[]) {
+  for (const track of tracks) {
+    track.stop();
+  }
+}
+
 export function applyMode(track: MediaStreamTrack, mode: ShareMode) {
   track.contentHint = mode === "game" ? "motion" : "detail";
 }

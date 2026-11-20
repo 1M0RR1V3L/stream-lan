@@ -9,6 +9,7 @@ import {
   captureAudioInput,
   captureDisplay,
   captureWarnings,
+  stopAll,
 } from "./media/capture.ts";
 import type { CaptureWarning, ShareMode } from "./media/capture.ts";
 import {
@@ -64,12 +65,6 @@ function audioOf(
   return captured === undefined ? "none" : "capture";
 }
 
-function stopAll(tracks: MediaStreamTrack[]) {
-  for (const track of tracks) {
-    track.stop();
-  }
-}
-
 /** The host side of the mesh: one capture, one RTCPeerConnection per viewer. */
 export class HostBroadcast {
   #state = initialBroadcast;
@@ -118,14 +113,17 @@ export class HostBroadcast {
     this.#update({ error: undefined, phase: "picking" });
 
     try {
-      const stream = await captureDisplay(
-        this.#state.mode,
-        this.#state.quality
-      );
+      const { quality } = this.#state;
+      const stream = await captureDisplay(this.#state.mode, quality);
 
       // The picker can stay open while the host leaves; a late pick must not go live.
       if (this.#hosting(roomId)) {
         this.#useCapture(stream);
+
+        // A quality picked while the picker was open only reached the old track.
+        if (this.#state.quality !== quality) {
+          this.#applyQuality().catch(ignore);
+        }
       } else {
         stopAll(stream.getTracks());
         this.#update({ phase: "idle" });
@@ -139,7 +137,6 @@ export class HostBroadcast {
   }
 
   stop() {
-    this.#generation += 1;
     const wasSharing = this.#video !== undefined;
 
     this.#release();
@@ -172,13 +169,18 @@ export class HostBroadcast {
   }
 
   async #applyQuality() {
+    const generation = this.#generation;
+
     try {
       await this.#video?.applyConstraints(
         videoConstraints(this.#state.quality)
       );
       this.#tune();
     } catch {
-      this.#update({ error: QUALITY_REFUSED });
+      // A track stopped mid-call rejects too; that share is over, so stay quiet.
+      if (generation === this.#generation) {
+        this.#update({ error: QUALITY_REFUSED });
+      }
     }
   }
 
@@ -344,6 +346,7 @@ export class HostBroadcast {
   }
 
   #release() {
+    this.#generation += 1;
     this.#video?.stop();
     this.#audio?.stop();
     this.#video = undefined;

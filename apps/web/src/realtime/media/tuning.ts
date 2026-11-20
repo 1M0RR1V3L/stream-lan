@@ -61,8 +61,11 @@ export function preferH264(transceiver: RTCRtpTransceiver) {
   }
 }
 
-/** Bitrate ceiling, frame rate, and what to give up first when the encoder falls behind. */
-export async function tuneVideoSender(
+// setParameters rejects a call whose getParameters snapshot another call already
+// replaced, so calls on one sender run one after another.
+const tuning = new WeakMap<RTCRtpSender, Promise<void>>();
+
+async function applyTuning(
   sender: RTCRtpSender,
   mode: ShareMode,
   target: VideoEncoding
@@ -79,6 +82,34 @@ export async function tuneVideoSender(
     mode === "game" ? "maintain-framerate" : "maintain-resolution";
 
   await sender.setParameters(parameters);
+}
+
+async function afterPrevious(
+  previous: Promise<void> | undefined,
+  run: () => Promise<void>
+) {
+  try {
+    await previous;
+  } catch {
+    // The earlier call's failure belongs to its own caller.
+  }
+
+  await run();
+}
+
+/** Bitrate ceiling, frame rate, and what to give up first when the encoder falls behind. */
+export async function tuneVideoSender(
+  sender: RTCRtpSender,
+  mode: ShareMode,
+  target: VideoEncoding
+): Promise<void> {
+  const next = afterPrevious(tuning.get(sender), async () => {
+    await applyTuning(sender, mode, target);
+  });
+
+  tuning.set(sender, next);
+
+  await next;
 }
 
 /** Plays frames as soon as they decode: the biggest single latency win on a LAN. */
