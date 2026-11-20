@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { CAPTURE_ERRORS, mediaFailure } from "./capture.ts";
+import { CAPTURE_ERRORS, localhostUrl, mediaFailure } from "./capture.ts";
 import { h264First } from "./tuning.ts";
 
 function codec(mimeType: string, sdpFmtpLine?: string): RTCRtpCodec {
@@ -58,6 +58,20 @@ describe(mediaFailure, () => {
   it("still says something when the rejection is not an Error", () => {
     expect(mediaFailure(undefined, CAPTURE_ERRORS).message).toBe(
       "Could not start the capture."
+    );
+  });
+});
+
+describe(localhostUrl, () => {
+  it("keeps the dev server's port and the room path, swapping only the host", () => {
+    expect(localhostUrl("http://192.168.0.30:5173/r/W3P2-XQCE")).toBe(
+      "http://localhost:5173/r/W3P2-XQCE"
+    );
+  });
+
+  it("leaves the port out when the page uses the default one", () => {
+    expect(localhostUrl("http://stream.lan/r/W3P2-XQCE")).toBe(
+      "http://localhost/r/W3P2-XQCE"
     );
   });
 });
