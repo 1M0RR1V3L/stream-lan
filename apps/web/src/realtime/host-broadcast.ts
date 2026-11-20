@@ -184,8 +184,6 @@ export class HostBroadcast {
     }
   }
 
-  // The bitrate follows the size the capture really delivers. ponytail: read only on a
-  // capture or setting change, so a window resized mid-share keeps its old budget until then.
   #outgoing(): Outgoing {
     const settings = this.#video?.getSettings() ?? {};
 
@@ -197,6 +195,8 @@ export class HostBroadcast {
     };
   }
 
+  // ponytail: "Capturing" is read only on a capture or setting change, so a resized
+  // window shows its old size until then; polling getSettings() would keep it live.
   #tune() {
     retune(this.#viewers.values(), this.#outgoing());
     this.#update({ captured: this.#video?.getSettings() });

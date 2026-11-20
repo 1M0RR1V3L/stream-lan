@@ -31,13 +31,29 @@ export function videoConstraints(quality: Quality): MediaTrackConstraints {
     : { frameRate, height: { max: quality.resolution } };
 }
 
-/** The sender's ceilings for the size the capture actually delivers. */
+/** The host's screen in device pixels: the largest frame Source can deliver from it. */
+function screenPixels(): number {
+  const { width, height } = window.screen;
+
+  return Math.round(width * height * window.devicePixelRatio ** 2);
+}
+
+/**
+ * The sender's ceilings: the larger of what the capture reports and the preset's
+ * 16:9 box (the screen, for Source). `getSettings()` can lag a constraint change,
+ * and a loose ceiling costs nothing, while a tight one locks the encoder small.
+ */
 export function encodingFor(
   size: { width?: number; height?: number },
-  quality: Quality
+  quality: Quality,
+  screen = screenPixels()
 ): VideoEncoding {
-  // Before the capture reports a size, budget for 1080p.
-  const pixels = (size.width ?? 1920) * (size.height ?? 1080);
+  const box =
+    quality.resolution === "source"
+      ? screen
+      : Math.round((quality.resolution * 16) / 9) * quality.resolution;
+
+  const pixels = Math.max((size.width ?? 0) * (size.height ?? 0), box);
 
   return {
     maxBitrate: Math.round(pixels * quality.frameRate * BITS_PER_PIXEL),
