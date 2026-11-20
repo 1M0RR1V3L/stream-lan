@@ -1,0 +1,15 @@
+**/node_modules
+**/dist
+**/.tanstack
+.git
+.claude
+.vite-hooks
+.env
+.env.*
+# Nothing below feeds a build; leaving them in would rebuild everything on a docs edit.
+**/*.md
+.github
+compose.yaml
+Caddyfile
+.editorconfig
+.gitattributes

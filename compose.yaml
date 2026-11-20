@@ -1,0 +1,34 @@
+# HTTP on :80 and HTTPS on :443 with a self-signed certificate (caddy/docker.Caddyfile).
+# Host networking, as DECISIONS.md section 9 asks for a Linux server: Caddy sees the
+# real client IPs, and the signaling server keeps listening on loopback.
+services:
+  server:
+    build:
+      context: .
+      target: server
+    environment:
+      MAX_VIEWERS: ${MAX_VIEWERS:-6}
+    # Node as PID 1 ignores SIGTERM; tini forwards it so `docker compose down` is instant.
+    init: true
+    network_mode: host
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+      # The web build bakes this machine's IPs into the invite link picker
+      # (apps/web/vite.config.ts): the host network shows it the real interfaces, and
+      # skipping the cache picks up an IP that changed since the last build.
+      network: host
+      no_cache: true
+    depends_on:
+      - server
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      # Keeps the local CA and certificate across restarts, so browsers do not warn again.
+      - caddy-data:/data
+
+volumes:
+  caddy-data:
