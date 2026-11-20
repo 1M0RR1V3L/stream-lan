@@ -79,11 +79,19 @@ export function applyMode(track: MediaStreamTrack, mode: ShareMode) {
   track.contentHint = mode === "game" ? "motion" : "detail";
 }
 
+/** The same page served from localhost, which browsers treat as secure over plain HTTP. */
+export function localhostUrl(href: string): string {
+  const url = new URL(href);
+  url.hostname = "localhost";
+
+  return url.href;
+}
+
 function requireSecureContext() {
   // `navigator.mediaDevices` only exists on HTTPS or localhost (DECISIONS.md section 9).
   if (!window.isSecureContext) {
     throw new CaptureError(
-      "Sharing needs a secure page. Open the app at http://localhost:3000 on the machine that runs the server."
+      `Sharing needs a secure page. Open the app at ${localhostUrl(window.location.href)} on the machine that runs the server.`
     );
   }
 }
