@@ -1,5 +1,7 @@
 import type { ServerMessage } from "@stream-lan/shared";
 
+import { addSenders, ignore, replaceTracks, retune } from "./host-viewers.ts";
+import type { Outgoing, Viewer } from "./host-viewers.ts";
 import {
   CaptureError,
   applyMode,
@@ -10,17 +12,20 @@ import {
 } from "./media/capture.ts";
 import type { CaptureWarning, ShareMode } from "./media/capture.ts";
 import {
-  MAX_BITRATE_BPS,
-  MAX_FRAMERATE,
-  preferH264,
-  tuneVideoSender,
+  DEFAULT_QUALITY,
+  encodingFor,
+  videoConstraints,
 } from "./media/tuning.ts";
+import type { Quality } from "./media/tuning.ts";
 import { PeerLink } from "./peer-link.ts";
 import type { SignalingClient } from "./signaling.ts";
 
 export interface BroadcastState {
   phase: "idle" | "picking" | "sharing";
   mode: ShareMode;
+  quality: Quality;
+  /** What the browser delivers after the quality ceilings, before the encoder adapts. */
+  captured: MediaTrackSettings | undefined;
   error: string | undefined;
   warnings: CaptureWarning[];
   /** Where the viewers' audio comes from: the capture itself, or an added input. */
@@ -32,22 +37,21 @@ export interface BroadcastState {
 
 const initialBroadcast: BroadcastState = {
   audio: "none",
+  captured: undefined,
   error: undefined,
   inputId: undefined,
   inputs: [],
   mode: "game",
   peers: {},
   phase: "idle",
+  quality: DEFAULT_QUALITY,
   warnings: [],
 };
 
-interface Viewer {
-  link: PeerLink;
-  video: RTCRtpSender;
-  audio: RTCRtpSender;
-}
-
 const UNEXPECTED = "Something went wrong with the capture.";
+
+const QUALITY_REFUSED =
+  "This browser could not change the running capture. The new quality applies the next time you share.";
 
 function audioOf(
   keepInput: boolean,
@@ -64,10 +68,6 @@ function stopAll(tracks: MediaStreamTrack[]) {
   for (const track of tracks) {
     track.stop();
   }
-}
-
-function ignore() {
-  // A sender whose connection already closed has nothing left to update.
 }
 
 /** The host side of the mesh: one capture, one RTCPeerConnection per viewer. */
@@ -118,7 +118,10 @@ export class HostBroadcast {
     this.#update({ error: undefined, phase: "picking" });
 
     try {
-      const stream = await captureDisplay(this.#state.mode);
+      const stream = await captureDisplay(
+        this.#state.mode,
+        this.#state.quality
+      );
 
       // The picker can stay open while the host leaves; a late pick must not go live.
       if (this.#hosting(roomId)) {
@@ -140,8 +143,13 @@ export class HostBroadcast {
     const wasSharing = this.#video !== undefined;
 
     this.#release();
-    this.#sendTracks();
-    this.#update({ audio: "none", phase: "idle", warnings: [] });
+    replaceTracks(this.#viewers.values(), this.#outgoing());
+    this.#update({
+      audio: "none",
+      captured: undefined,
+      phase: "idle",
+      warnings: [],
+    });
 
     if (wasSharing) {
       this.#signaling.setStreamState("stopped");
@@ -153,11 +161,43 @@ export class HostBroadcast {
       applyMode(this.#video, mode);
     }
 
-    for (const viewer of this.#viewers.values()) {
-      tuneVideoSender(viewer.video, mode).catch(ignore);
-    }
-
     this.#update({ mode });
+    this.#tune();
+  }
+
+  /** New ceilings for the running capture and every viewer, without a new picker. */
+  setQuality(quality: Quality) {
+    this.#update({ error: undefined, quality });
+    this.#applyQuality().catch(ignore);
+  }
+
+  async #applyQuality() {
+    try {
+      await this.#video?.applyConstraints(
+        videoConstraints(this.#state.quality)
+      );
+      this.#tune();
+    } catch {
+      this.#update({ error: QUALITY_REFUSED });
+    }
+  }
+
+  // The bitrate follows the size the capture really delivers. ponytail: read only on a
+  // capture or setting change, so a window resized mid-share keeps its old budget until then.
+  #outgoing(): Outgoing {
+    const settings = this.#video?.getSettings() ?? {};
+
+    return {
+      audio: this.#audio,
+      mode: this.#state.mode,
+      target: encodingFor(settings, this.#state.quality),
+      video: this.#video,
+    };
+  }
+
+  #tune() {
+    retune(this.#viewers.values(), this.#outgoing());
+    this.#update({ captured: this.#video?.getSettings() });
   }
 
   async #addAudioInput(deviceId: string | undefined) {
@@ -176,7 +216,7 @@ export class HostBroadcast {
 
       this.#audio?.stop();
       this.#audio = track;
-      this.#sendTracks();
+      replaceTracks(this.#viewers.values(), this.#outgoing());
       this.#update({
         audio: "input",
         error: undefined,
@@ -221,13 +261,14 @@ export class HostBroadcast {
       this.#audio = audio;
     }
 
-    this.#sendTracks();
+    replaceTracks(this.#viewers.values(), this.#outgoing());
     this.#signaling.setStreamState("sharing");
     this.#update({
       audio: audioOf(keepInput, audio),
       phase: "sharing",
       warnings: keepInput ? ["call-echo"] : captureWarnings(stream),
     });
+    this.#tune();
   }
 
   #handle(message: ServerMessage) {
@@ -269,7 +310,11 @@ export class HostBroadcast {
     if (role !== "host" && active) {
       this.#release();
       this.#rejoined([]);
-      this.#update({ ...initialBroadcast, mode: this.#state.mode });
+      this.#update({
+        ...initialBroadcast,
+        mode: this.#state.mode,
+        quality: this.#state.quality,
+      });
     }
   }
 
@@ -288,24 +333,7 @@ export class HostBroadcast {
       },
     });
 
-    const video = link.connection.addTransceiver(this.#video ?? "video", {
-      direction: "sendonly",
-      sendEncodings: [
-        { maxBitrate: MAX_BITRATE_BPS, maxFramerate: MAX_FRAMERATE },
-      ],
-    });
-
-    const audio = link.connection.addTransceiver(this.#audio ?? "audio", {
-      direction: "sendonly",
-    });
-
-    preferH264(video);
-    tuneVideoSender(video.sender, this.#state.mode).catch(ignore);
-    this.#viewers.set(peerId, {
-      audio: audio.sender,
-      link,
-      video: video.sender,
-    });
+    this.#viewers.set(peerId, addSenders(link, this.#outgoing()));
     this.#refreshPeers();
   }
 
@@ -320,14 +348,6 @@ export class HostBroadcast {
     this.#audio?.stop();
     this.#video = undefined;
     this.#audio = undefined;
-  }
-
-  // Swapping tracks on the existing senders keeps every viewer connected (no renegotiation).
-  #sendTracks() {
-    for (const viewer of this.#viewers.values()) {
-      viewer.video.replaceTrack(this.#video ?? null).catch(ignore);
-      viewer.audio.replaceTrack(this.#audio ?? null).catch(ignore);
-    }
   }
 
   #refreshPeers() {

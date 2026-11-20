@@ -1,4 +1,5 @@
-import { MAX_FRAMERATE } from "./tuning.ts";
+import { videoConstraints } from "./tuning.ts";
+import type { Quality } from "./tuning.ts";
 
 /** Game favors frame rate, Text favors sharpness. */
 export type ShareMode = "game" | "text";
@@ -96,7 +97,10 @@ function requireSecureContext() {
   }
 }
 
-export async function captureDisplay(mode: ShareMode): Promise<MediaStream> {
+export async function captureDisplay(
+  mode: ShareMode,
+  quality: Quality
+): Promise<MediaStream> {
   requireSecureContext();
 
   const options: DisplayMediaOptions = {
@@ -104,7 +108,7 @@ export async function captureDisplay(mode: ShareMode): Promise<MediaStream> {
     selfBrowserSurface: "exclude",
     surfaceSwitching: "include",
     systemAudio: "include",
-    video: { frameRate: { ideal: MAX_FRAMERATE, max: MAX_FRAMERATE } },
+    video: videoConstraints(quality),
   };
 
   try {
