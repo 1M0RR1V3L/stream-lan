@@ -82,6 +82,7 @@ export class ViewerWatch {
     const stream = new MediaStream();
 
     const link = new PeerLink({
+      hostAddress: location.hostname,
       onChange: () => {
         this.#update({ connection: link.state });
       },
