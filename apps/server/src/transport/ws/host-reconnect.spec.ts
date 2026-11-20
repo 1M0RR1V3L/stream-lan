@@ -97,6 +97,43 @@ describe("when the host drops", () => {
   });
 });
 
+describe("when the host comes back without the token", () => {
+  // A new tab, or a reopened one, has the clientId from localStorage but no token.
+  it("hands the room back when the host's own client joins by invite code", () => {
+    vi.useFakeTimers();
+    const { host, inviteCode } = world.hostRoom();
+    const ana = world.connect("cli_ana");
+
+    ana.say({ inviteCode, type: "join-room" });
+    host.channel.close();
+    const back = world.connect("cli_host");
+    back.say({ inviteCode, type: "join-room" });
+
+    expect(back.last()).toMatchObject({
+      role: "host",
+      room: {
+        host: { peerId: host.peerId },
+        hostConnected: true,
+        viewers: [{ peerId: ana.peerId }],
+      },
+      type: "room-joined",
+    });
+    expect(ana.last()).toMatchObject({ type: "host-returned" });
+    vi.advanceTimersByTime(GRACE_MS);
+    expect(ana.find("room-closed")).toBeUndefined();
+  });
+
+  it("lets the host's own client back in without the room password", () => {
+    const { host, inviteCode } = world.hostRoom({ password: "s3cret" });
+
+    host.channel.close();
+    const back = world.connect("cli_host");
+    back.say({ inviteCode, type: "join-room" });
+
+    expect(back.last()).toMatchObject({ role: "host", type: "room-joined" });
+  });
+});
+
 describe("after the host moves on", () => {
   it("does not tell them the old room closed once they are in another", () => {
     vi.useFakeTimers();

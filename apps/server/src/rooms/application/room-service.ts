@@ -117,6 +117,14 @@ export class RoomService {
       return "room-not-found";
     }
 
+    // The clientId is private to the host's browser profile, so it proves ownership as
+    // well as the token does; a tab that lost the token still gets its room back.
+    if (isHost(room, session.clientId)) {
+      this.#retake(session, room);
+
+      return undefined;
+    }
+
     const refusal = joinRefusal(room, session.clientId, password);
 
     if (refusal !== undefined) {
@@ -172,17 +180,7 @@ export class RoomService {
       return "already-in-room";
     }
 
-    clearTimeout(this.#graceTimers.get(roomId));
-    this.#graceTimers.delete(roomId);
-    room.host = asMember(session);
-    room.hostConnected = true;
-    this.#enter(session, room);
-    this.#notifyJoined(session, room);
-    this.#broadcast(
-      room,
-      { host: toPeer(room.host), type: "host-returned" },
-      session.clientId
-    );
+    this.#retake(session, room);
 
     return undefined;
   }
@@ -273,6 +271,20 @@ export class RoomService {
   #enter(session: Session, room: Room) {
     session.roomId = room.id;
     this.#sessions.save(session);
+  }
+
+  #retake(session: Session, room: Room) {
+    clearTimeout(this.#graceTimers.get(room.id));
+    this.#graceTimers.delete(room.id);
+    room.host = asMember(session);
+    room.hostConnected = true;
+    this.#enter(session, room);
+    this.#notifyJoined(session, room);
+    this.#broadcast(
+      room,
+      { host: toPeer(room.host), type: "host-returned" },
+      session.clientId
+    );
   }
 
   #notifyJoined(session: Session, room: Room) {
