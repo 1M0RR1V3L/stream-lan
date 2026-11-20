@@ -19,7 +19,7 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 | :--- | :--- |
 | **0. Spike** (1–2 dias) | WebSocket mínimo + uma página de host e uma de viewer. Valida os riscos da seção 11 antes de investir no resto. O código pode virar a base do `apps/server`. |
 | **1. MVP web** | Tudo da lista abaixo funcionando de ponta a ponta, sem tela ou botão pela metade. Servidor e Caddy rodam na máquina do host. |
-| **2. Servidor dedicado** | Docker + HTTPS real (DNS-01 no Caddy), para qualquer máquina poder transmitir. Lobby central, presets de qualidade e controles de bitrate/FPS. SFU se o mesh não aguentar 6+ viewers. |
+| **2. Servidor dedicado** | Docker + HTTPS real (DNS-01 no Caddy), para qualquer máquina poder transmitir. Lobby central, controle manual de bitrate e qualidade escolhida por viewer. SFU se o mesh não aguentar 6+ viewers. |
 | **3. Host nativo** | **Só se as medições da Fase 1 mostrarem que o navegador não basta.** Desenho: host em Rust (Windows Graphics Capture + encode por GPU + WebRTC em Rust, via `str0m` ou `webrtc-rs`), viewers continuam no navegador. |
 
 
@@ -31,7 +31,7 @@ Critério: um grupo de amigos consegue fazer uma sessão inteira (criar, entrar,
 | :--- | :--- |
 | Perfil | Apelido + cor no primeiro acesso, editável depois |
 | Sala | Criar (Private por padrão, Public opt-in, senha opcional); copiar link e código; entrar por link, por código ou pelo lobby (só salas Public); botão "Leave room"; estados "wrong password", "room full", "waiting for host", "host stopped sharing", "host reconnecting" e "room closed" |
-| Host | Escolher tela, janela ou aba a 60 FPS, com mensagem clara se o seletor for cancelado ou a permissão negada; modo "Game"/"Text" (`contentHint`); trocar a fonte sem derrubar os viewers (`replaceTrack`); parar e encerrar a sala; ver quem está assistindo; remover um viewer |
+| Host | Escolher tela, janela ou aba a 60 FPS, com mensagem clara se o seletor for cancelado ou a permissão negada; modo "Game"/"Text" (`contentHint`); qualidade estilo Discord (resolução 720p, 1080p, 1440p ou Source; 15, 30 ou 60 FPS), trocável ao vivo sem abrir o seletor de novo; trocar a fonte sem derrubar os viewers (`replaceTrack`); parar e encerrar a sala; ver quem está assistindo; remover um viewer |
 | Áudio do host | Avisos da seção 7; quando a captura vier sem áudio, botão "Add audio source" (`getUserMedia` com o dispositivo escolhido); no Linux, passo a passo do microfone virtual |
 | Viewer | Player com "Click to unmute" (autoplay começa mudo), volume, tela cheia e Picture-in-Picture; overlay de stats (seção 8) com atalho para abrir e fechar |
 | Conexão | Reconexão automática do WebSocket, `restartIce()` e janela de 60 s para o host voltar. Depois de recarregar a página, o host reassume a sala sozinho (`resume-host` com o `hostToken` do `sessionStorage`). Fechar a aba perde o token, e a sala fecha após os 60 s |
@@ -164,9 +164,9 @@ Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz toc
 | `receiver.jitterBufferTarget = 0` (fallback: `playoutDelayHint`) | Viewer | Maior ganho isolado em LAN |
 | `track.contentHint = "motion"` (jogo) / `"detail"` (texto) | Host | Prioriza FPS ou nitidez |
 | `degradationPreference: "maintain-framerate"` | Host | Sob pressão, baixa a resolução em vez de travar o FPS |
-| `maxBitrate` alto via `setParameters` | Host | Remove o limite conservador do screen share |
+| `maxBitrate` proporcional a pixels × FPS via `setParameters` (1080p60 = 8 Mbps) | Host | Remove o limite conservador do screen share sem prender uma fonte maior no orçamento de 1080p |
 | `setCodecPreferences` com H.264 primeiro | Host | Encode por hardware, menos CPU no mesh |
-| `getDisplayMedia({ video: { frameRate: 60 } })` | Host | Sem isso o Chrome costuma capturar a 30 FPS |
+| `getDisplayMedia` e `applyConstraints` com `frameRate` e `height: { max }` da qualidade escolhida | Host | Sem `frameRate` o Chrome costuma capturar a 30 FPS. `max` reduz a captura (e o custo do encode) sem ampliar uma janela menor |
 
 **Overlay de stats no viewer (Fase 1), via `getStats()`:** RTT, FPS, bitrate, codec, `encoderImplementation`, `jitterBufferDelay`, `totalDecodeTime`, par de candidatos ICE (direto ou relay).
 
@@ -223,7 +223,7 @@ O resultado do item 4 decide se o SFU entra antes do previsto. Os itens 2 e 4 ju
 ## 12. Fora do escopo da Fase 1
 
 - Chat e reações (`RTCDataChannel`): o grupo já conversa na call. Laser/ponteiro remoto, QR code.
-- Presets de qualidade e controles de bitrate/FPS: Fase 2.
+- Controle manual de bitrate e qualidade escolhida por cada viewer: Fase 2. O viewer pedir qualidade exige mensagem fora de SDP/ICE ou `RTCDataChannel`.
 - Vários hosts na mesma sala, gravação local (`MediaRecorder`).
 - Controle remoto (teclado e mouse), que exige host nativo.
 - Descoberta automática de salas via mDNS/broadcast, que provavelmente será cortada, já que o lobby cobre isso.
