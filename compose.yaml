@@ -1,4 +1,4 @@
-# HTTP on :80 and HTTPS on :443 with a self-signed certificate (caddy/docker.Caddyfile).
+# HTTP on :80 and HTTPS on :443 with a self-signed certificate (web/caddy/docker.Caddyfile).
 # Host networking, as DECISIONS.md section 9 asks for a Linux server: Caddy sees the
 # real client IPs, and the signaling server keeps listening on loopback.
 services:
@@ -18,7 +18,7 @@ services:
       context: .
       target: web
       # The web build bakes this machine's IPs into the invite link picker
-      # (apps/web/vite.config.ts): the host network shows it the real interfaces, and
+      # (web/apps/web/vite.config.ts): the host network shows it the real interfaces, and
       # skipping the cache picks up an IP that changed since the last build.
       network: host
       no_cache: true

@@ -1,6 +1,6 @@
 packages:
-  - apps/*
-  - packages/*
+  - web/apps/*
+  - web/packages/*
 
 # Minutes (14 days): a release must age before it can be installed.
 minimumReleaseAge: 20160
