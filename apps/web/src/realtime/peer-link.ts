@@ -1,11 +1,15 @@
 import type { SignalData } from "@stream-lan/shared";
 
+import { unmaskHostCandidate } from "./ice";
+
 export interface PeerLinkOptions {
   /** Sends SDP or ICE to the other end through the signaling server. */
   send: (data: SignalData) => void;
   /** The polite side yields on an offer collision; the host is never polite. */
   polite: boolean;
   onChange: () => void;
+  /** Set on the viewer: the page's hostname, used in place of the host's mDNS names. */
+  hostAddress?: string;
 }
 
 function toSignal(candidate: RTCIceCandidate): SignalData {
@@ -112,8 +116,17 @@ export class PeerLink {
   }
 
   async #addCandidate(candidate: RTCIceCandidateInit) {
+    const { hostAddress } = this.#options;
+
     try {
-      await this.connection.addIceCandidate(candidate);
+      await this.connection.addIceCandidate(
+        hostAddress === undefined || candidate.candidate === undefined
+          ? candidate
+          : {
+              ...candidate,
+              candidate: unmaskHostCandidate(candidate.candidate, hostAddress),
+            }
+      );
     } catch (error) {
       // Candidates for an offer this side chose to ignore are expected to fail.
       if (!this.#ignoreOffer) {
