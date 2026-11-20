@@ -1,6 +1,6 @@
 # stream-lan-host
 
-The native stream-lan host, in C++20. It captures the screen and system audio, encodes H.264 on the GPU, and streams to viewers in the browser. It serves the viewer web app and the signaling itself, so viewers need nothing but this process and a browser. On Linux, capture comes from the desktop portal (PipeWire), and frames go from the GPU to the VA-API encoder without crossing the CPU. On Windows, it comes from DXGI Desktop Duplication and WASAPI loopback, with NVENC or AMF reading the texture straight from VRAM. The Windows code has not been compiled or tested yet ([DECISIONS.md, section 13](../DECISIONS.md#13-host-nativo-fase-3)).
+The native stream-lan host, in C++20. It captures the screen and system audio, encodes H.264 on the GPU, and streams to viewers in the browser. It serves the viewer web app and the signaling itself, so viewers need nothing but this process and a browser. On Linux, capture comes from the desktop portal (PipeWire) in shared memory and is converted on the CPU; `--source direct` (KMS) keeps frames on the GPU all the way to the VA-API encoder. On Windows, it comes from DXGI Desktop Duplication and WASAPI loopback, with NVENC or AMF reading the texture straight from VRAM. The Windows code has not been compiled or tested yet ([DECISIONS.md, section 13](../DECISIONS.md#13-host-nativo-fase-3)).
 
 ## Install
 
@@ -31,7 +31,7 @@ ctest --test-dir build/linux -C Debug --output-on-failure
 
 The host opens one public room on port 3000: anyone who reaches this machine can open `http://<this machine's address>:3000/r/<code>` and watch. Port 3000 is also Caddy's, so stop Caddy or pass `--port`.
 
-The first time, the desktop asks which screen or window to share. The choice is saved in `~/.local/state/stream-lan/`, and later runs do not ask again. The host prints the invite code and the room link. Every 5 s, it prints fps, encode time, and bitrate.
+Every run, the desktop's picker asks what to share: one monitor or one application window. Closing it without a choice exits the host. The host prints the invite code and the room link. Every 5 s, it prints fps, encode time, and bitrate.
 
 ## Options
 

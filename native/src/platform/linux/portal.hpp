@@ -12,8 +12,8 @@ namespace stream_lan::platform::portal {
 // because the portal ends the stream when the D-Bus connection closes.
 class Session {
  public:
-  // Asks for one monitor or window and blocks until the person picks one. The portal
-  // returns a restore token, saved so the next run skips the picker (persist_mode 2).
+  // Shows the desktop's picker, every run, and blocks until the person picks one monitor
+  // or one window.
   static std::unique_ptr<Session> open();
 
   ~Session();

@@ -6,8 +6,6 @@
 
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
 #include <functional>
 #include <stdexcept>
 #include <string_view>
@@ -27,7 +25,6 @@ constexpr const char* kScreenCast = "org.freedesktop.portal.ScreenCast";
 constexpr std::uint32_t kMonitorOrWindow = 1U | 2U;
 constexpr std::uint32_t kCursorHidden = 1U;
 constexpr std::uint32_t kCursorEmbedded = 2U;
-constexpr std::uint32_t kPersistUntilRevoked = 2U;
 constexpr std::uint32_t kResponseCanceled = 1U;
 
 using Value = std::variant<std::string, std::uint32_t, bool>;
@@ -119,35 +116,6 @@ std::uint32_t read_first_node(sd_bus_message* message) {
   }
 
   return first;
-}
-
-std::filesystem::path token_file() {
-  const char* state = std::getenv("XDG_STATE_HOME");
-  const char* home = std::getenv("HOME");
-  const std::filesystem::path base =
-      state != nullptr && state[0] != '\0'
-          ? std::filesystem::path(state)
-          : std::filesystem::path(home != nullptr ? home : ".") / ".local" / "state";
-
-  return base / "stream-lan" / "screencast-restore-token";
-}
-
-std::string load_token() {
-  std::ifstream file(token_file());
-  std::string token;
-  std::getline(file, token);
-
-  return token;
-}
-
-void save_token(const std::string& token) {
-  const auto path = token_file();
-  std::error_code ignored;
-  std::filesystem::create_directories(path.parent_path(), ignored);
-  std::ofstream(path, std::ios::trunc) << token << '\n';
-  // The token lets this user's host skip the picker, so nobody else should read it.
-  std::filesystem::permissions(
-      path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write, ignored);
 }
 
 struct Pending {
@@ -309,14 +277,6 @@ std::unique_ptr<Session> Session::open() {
       {"multiple", false},
       {"cursor_mode", (cursors & kCursorEmbedded) != 0 ? kCursorEmbedded : kCursorHidden}};
 
-  // Restoring a picked source arrived in version 4 of the interface.
-  if (version >= 4) {
-    select.emplace_back("persist_mode", kPersistUntilRevoked);
-    if (auto saved = load_token(); !saved.empty()) {
-      select.emplace_back("restore_token", saved);
-    }
-  }
-
   bus.request(
       "SelectSources", token,
       [&](sd_bus_message* m) {
@@ -326,7 +286,6 @@ std::unique_ptr<Session> Session::open() {
       nullptr);
 
   token = bus.token();
-  std::string restore;
   bus.request(
       "Start", token,
       [&](sd_bus_message* m) {
@@ -339,17 +298,9 @@ std::unique_ptr<Session> Session::open() {
             session->node_id_ = read_first_node(value);
             return true;
           }
-          if (key == "restore_token") {
-            restore = read_text(value);
-            return true;
-          }
           return false;
         });
       });
-
-  if (!restore.empty()) {
-    save_token(restore);
-  }
 
   sd_bus_message* reply = bus.call("OpenPipeWireRemote", [&](sd_bus_message* m) {
     check(sd_bus_message_append(m, "o", session->handle_.c_str()), "OpenPipeWireRemote");
