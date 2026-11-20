@@ -5,20 +5,15 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 
-// ponytail: read once when Vite starts, so a new ZeroTier IP needs a dev restart or a
-// rebuild. Upgrade path: the signaling server reports its addresses in `welcome`.
-function zeroTierAddress(): string {
-  return (
-    Object.entries(networkInterfaces())
-      .filter(([name]) => /^zt|^feth|zerotier/iu.test(name))
-      .flatMap(([, addresses]) => addresses ?? [])
-      .find((address) => address.family === "IPv4")?.address ?? ""
-  );
-}
+import { listHostAddresses } from "./src/lib/host-addresses";
 
 export default defineConfig({
+  // ponytail: read once when Vite starts, so a new IP needs a dev restart or a rebuild.
+  // Upgrade path: the signaling server reports its addresses in `welcome`.
   define: {
-    "import.meta.env.VITE_ZEROTIER_HOST": JSON.stringify(zeroTierAddress()),
+    "import.meta.env.VITE_HOST_ADDRESSES": JSON.stringify(
+      listHostAddresses(networkInterfaces())
+    ),
   },
   plugins: [
     // Must run before the React plugin: it writes routeTree.gen.ts that React compiles.

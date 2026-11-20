@@ -1,5 +1,6 @@
 import { normalizeInviteCode } from "@stream-lan/shared";
 import { Link, createFileRoute } from "@tanstack/react-router";
+import * as v from "valibot";
 
 import HostPanel from "@/components/room/host-panel";
 import RoomNotice from "@/components/room/room-notice";
@@ -7,6 +8,11 @@ import ViewerPanel from "@/components/room/viewer-panel";
 import { useRoomEntry, useSignaling } from "@/realtime/hooks";
 
 export const Route = createFileRoute("/r/$code")({
+  // The address the host shares the room at; kept in the URL so a reload keeps it.
+  // A mangled `via` falls back to the default address instead of an error page.
+  validateSearch: v.object({
+    via: v.fallback(v.optional(v.string()), undefined),
+  }),
   component: RoomPage,
 });
 
