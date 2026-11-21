@@ -10,6 +10,7 @@ export interface AudioNode {
   mediaClass: string;
   mediaName: string;
   name: string;
+  portalAppId: string;
   processBinary: string;
   virtual: boolean;
 }
@@ -42,20 +43,51 @@ const DumpEnvelopeSchema = v.pipe(
   v.array(v.looseObject({ type: v.string() }))
 );
 
+// PipeWire's pw-dump auto-coerces spa_dict strings that look like numbers, booleans, or null.
+const PropStringSchema = v.optional(
+  v.pipe(
+    v.union([v.string(), v.number(), v.boolean(), v.null()]),
+    v.transform((value) => (value === null ? "" : String(value)))
+  ),
+  ""
+);
+
+const PropBooleanSchema = v.optional(
+  v.pipe(
+    v.union([v.boolean(), v.string(), v.number(), v.null()]),
+    v.transform((value) => value === true || value === "true")
+  ),
+  false
+);
+
+const PropNumberSchema = v.optional(
+  v.union([
+    v.pipe(v.number(), v.finite()),
+    v.pipe(
+      v.string(),
+      v.transform((value) =>
+        value.trim() === "" ? Number.NaN : Number(value)
+      ),
+      v.finite()
+    ),
+  ])
+);
+
 const NodeSchema = v.looseObject({
   id: v.number(),
   info: v.looseObject({
     props: v.looseObject({
-      "application.name": v.optional(v.string()),
-      "application.process.binary": v.optional(v.string()),
-      "client.id": v.optional(v.number()),
-      "media.class": v.optional(v.string()),
-      "media.name": v.optional(v.string()),
-      "node.description": v.optional(v.string()),
-      "node.group": v.optional(v.string()),
-      "node.link-group": v.optional(v.string()),
-      "node.name": v.optional(v.string()),
-      "node.virtual": v.optional(v.boolean()),
+      "application.name": PropStringSchema,
+      "application.process.binary": PropStringSchema,
+      "client.id": PropNumberSchema,
+      "media.class": PropStringSchema,
+      "media.name": PropStringSchema,
+      "node.description": PropStringSchema,
+      "node.group": PropStringSchema,
+      "node.link-group": PropStringSchema,
+      "node.name": PropStringSchema,
+      "node.virtual": PropBooleanSchema,
+      "pipewire.access.portal.app_id": PropStringSchema,
     }),
   }),
   type: v.literal("PipeWire:Interface:Node"),
@@ -66,9 +98,18 @@ const PortSchema = v.looseObject({
   info: v.looseObject({
     direction: v.picklist(["input", "output"]),
     props: v.looseObject({
-      "audio.channel": v.optional(v.string()),
-      "node.id": v.number(),
-      "port.name": v.optional(v.string()),
+      "audio.channel": PropStringSchema,
+      "node.id": v.union([
+        v.pipe(v.number(), v.finite()),
+        v.pipe(
+          v.string(),
+          v.transform((value) =>
+            value.trim() === "" ? Number.NaN : Number(value)
+          ),
+          v.finite()
+        ),
+      ]),
+      "port.name": PropStringSchema,
     }),
   }),
   type: v.literal("PipeWire:Interface:Port"),
@@ -89,17 +130,18 @@ function toAudioNode(entry: v.InferOutput<typeof NodeSchema>): AudioNode {
   const { props } = entry.info;
 
   return {
-    applicationName: props["application.name"] ?? "",
+    applicationName: props["application.name"],
     clientId: props["client.id"],
-    description: props["node.description"] ?? "",
-    group: props["node.group"] ?? "",
+    description: props["node.description"],
+    group: props["node.group"],
     id: entry.id,
-    linkGroup: props["node.link-group"] ?? "",
-    mediaClass: props["media.class"] ?? "",
-    mediaName: props["media.name"] ?? "",
-    name: props["node.name"] ?? "",
-    processBinary: props["application.process.binary"] ?? "",
-    virtual: props["node.virtual"] === true,
+    linkGroup: props["node.link-group"],
+    mediaClass: props["media.class"],
+    mediaName: props["media.name"],
+    name: props["node.name"],
+    portalAppId: props["pipewire.access.portal.app_id"],
+    processBinary: props["application.process.binary"],
+    virtual: props["node.virtual"],
   };
 }
 
@@ -107,10 +149,10 @@ function toAudioPort(entry: v.InferOutput<typeof PortSchema>): AudioPort {
   const { props } = entry.info;
 
   return {
-    channel: props["audio.channel"] ?? "",
+    channel: props["audio.channel"],
     direction: entry.info.direction,
     id: entry.id,
-    name: props["port.name"] ?? "",
+    name: props["port.name"],
     nodeId: props["node.id"],
   };
 }

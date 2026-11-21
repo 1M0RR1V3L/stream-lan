@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  AUDIO_ERRORS,
   CAPTURE_ERRORS,
   VIRTUAL_AUDIO_LABEL,
   audioOf,
@@ -116,10 +117,18 @@ describe(mediaFailure, () => {
     );
   });
 
-  it("still says something when the rejection is not an Error", () => {
+  it("still says something when the rejection is not an Error or has an empty message", () => {
     expect(mediaFailure(undefined, CAPTURE_ERRORS).message).toBe(
       "Could not start the capture."
     );
+    expect(
+      mediaFailure(new DOMException("", "OverconstrainedError"), CAPTURE_ERRORS)
+        .message
+    ).toBe("Could not start the capture.");
+    expect(
+      mediaFailure(new DOMException("", "OverconstrainedError"), AUDIO_ERRORS)
+        .message
+    ).toMatch(/stream-lan/u);
   });
 });
 

@@ -14,15 +14,16 @@ import {
 import type { AudioNode, AudioPort } from "./pipewire-graph.ts";
 
 interface RawNodeProps {
-  "application.name"?: string;
+  "application.name"?: string | number | boolean | null;
   "application.process.binary"?: string;
   "client.id"?: number;
   "media.class"?: string;
-  "media.name"?: string;
+  "media.name"?: string | number | boolean | null;
   "node.description"?: string;
   "node.group"?: string;
   "node.name"?: string;
-  "node.virtual"?: boolean;
+  "node.virtual"?: boolean | string;
+  "pipewire.access.portal.app_id"?: string;
 }
 
 function rawNode(id: number, props: RawNodeProps) {
@@ -80,6 +81,7 @@ function makeNode(overrides: Partial<AudioNode> = {}): AudioNode {
     mediaClass: "Stream/Output/Audio",
     mediaName: "YouTube",
     name: "Firefox",
+    portalAppId: "",
     processBinary: "firefox",
     virtual: false,
     ...overrides,
@@ -87,7 +89,7 @@ function makeNode(overrides: Partial<AudioNode> = {}): AudioNode {
 }
 
 describe(parsePipeWireDump, () => {
-  it("extracts nodes, ports, and links while ignoring malformed JSON", () => {
+  it("extracts nodes, ports, and links, handling pw-dump primitive coercion and malformed JSON", () => {
     expect(parsePipeWireDump("not-json")).toStrictEqual({
       links: [],
       nodes: [],
@@ -100,8 +102,10 @@ describe(parsePipeWireDump, () => {
         "application.process.binary": "zen",
         "client.id": 50,
         "media.class": "Stream/Output/Audio",
-        "media.name": "Video",
+        "media.name": 1984,
         "node.name": "Zen",
+        "node.virtual": "false",
+        "pipewire.access.portal.app_id": "app.zen_browser.zen",
       }),
       rawPort(101, 10, { channel: "FL", direction: "output" }),
       rawPort(201, 20, { channel: "FL", direction: "input" }),
@@ -117,7 +121,10 @@ describe(parsePipeWireDump, () => {
       clientId: 50,
       id: 10,
       mediaClass: "Stream/Output/Audio",
+      mediaName: "1984",
+      portalAppId: "app.zen_browser.zen",
       processBinary: "zen",
+      virtual: false,
     });
     expect(graph.ports).toHaveLength(2);
     expect(graph.links).toStrictEqual([
@@ -146,46 +153,30 @@ describe(isEligiblePlaybackStream, () => {
     ).toBe(true);
   });
 
-  it("excludes voice-call apps across application name, binary, node name, and media name", () => {
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({ applicationName: "Discord", processBinary: "Discord" })
-      )
-    ).toBe(false);
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({
-          applicationName: "WEBRTC VoiceEngine",
-          mediaName: "Playback",
-          processBinary: "vesktop",
-        })
-      )
-    ).toBe(false);
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({ applicationName: "Chromium", mediaName: "Discord | #voice" })
-      )
-    ).toBe(false);
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({ applicationName: "TeamSpeak 3", processBinary: "ts3client" })
-      )
-    ).toBe(false);
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({ applicationName: "Mumble", processBinary: "mumble" })
-      )
-    ).toBe(false);
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({ applicationName: "WebCord", name: "WebCord" })
-      )
-    ).toBe(false);
-    expect(
-      isEligiblePlaybackStream(
-        makeNode({ applicationName: "ArmCord", name: "ArmCord" })
-      )
-    ).toBe(false);
+  it("excludes voice-call apps across application name, binary, portal app id, node name, and media name", () => {
+    const callApps: Partial<AudioNode>[] = [
+      { applicationName: "Discord", processBinary: "Discord" },
+      {
+        applicationName: "WEBRTC VoiceEngine",
+        mediaName: "Playback",
+        processBinary: "vesktop",
+      },
+      {
+        applicationName: "WEBRTC VoiceEngine",
+        mediaName: "Playback",
+        portalAppId: "com.discordapp.Discord",
+        processBinary: "zypak-sandbox",
+      },
+      { applicationName: "Chromium", mediaName: "Discord | #voice" },
+      { applicationName: "TeamSpeak 3", processBinary: "ts3client" },
+      { applicationName: "Mumble", processBinary: "mumble" },
+      { applicationName: "WebCord", name: "WebCord" },
+      { applicationName: "ArmCord", name: "ArmCord" },
+    ];
+
+    for (const entry of callApps) {
+      expect(isEligiblePlaybackStream(makeNode(entry))).toBe(false);
+    }
   });
 
   it("excludes virtual filter-chain nodes, our own loopback nodes, and non-playback classes", () => {

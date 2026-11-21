@@ -18,11 +18,13 @@ export interface BroadcastState {
   warnings: CaptureWarning[];
   /** Where the viewers' audio comes from: the capture itself, or the virtual system-audio device. */
   audio: AudioKind;
+  audioPending: boolean;
   peers: Record<string, RTCPeerConnectionState>;
 }
 
 export const initialBroadcast: BroadcastState = {
   audio: "none",
+  audioPending: false,
   captured: undefined,
   error: undefined,
   mode: "game",

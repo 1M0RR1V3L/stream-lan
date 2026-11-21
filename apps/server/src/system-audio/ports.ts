@@ -6,6 +6,7 @@ export interface SystemAudioCapture {
 }
 
 export interface LoopbackHandle {
+  isAlive: () => boolean;
   stop: () => MaybePromise<void>;
 }
 

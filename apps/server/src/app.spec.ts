@@ -88,7 +88,7 @@ describe("/ws", () => {
     socket.terminate();
   });
 
-  it("starts and stops the system audio adapter with the server lifecycle", async () => {
+  it("starts on listen (not ready) and stops the system audio adapter on close", async () => {
     let started = 0;
     let stopped = 0;
 
@@ -105,6 +105,9 @@ describe("/ws", () => {
     });
 
     await app.ready();
+    expect(started).toBe(0);
+
+    await app.listen({ host: "127.0.0.1", port: 0 });
     expect(started).toBe(1);
     expect(stopped).toBe(0);
 

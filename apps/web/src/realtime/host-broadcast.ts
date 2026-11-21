@@ -41,6 +41,7 @@ export class HostBroadcast {
   readonly #signaling: SignalingClient;
   #video: MediaStreamTrack | undefined;
   #audio: MediaStreamTrack | undefined;
+  #addingAudio = false;
   // Bumped on every new capture, stop, or audio removal so an in-flight audio
   // request only attaches to the share it was asked for.
   #generation = 0;
@@ -185,9 +186,31 @@ export class HostBroadcast {
     this.#update({ captured: this.#video?.getSettings() });
   }
 
+  #attachSystemAudio(track: MediaStreamTrack) {
+    this.#audio?.stop();
+    this.#audio = track;
+    track.addEventListener("ended", () => {
+      if (this.#audio === track) {
+        this.removeSystemAudio();
+      }
+    });
+    replaceTracks(this.#viewers.values(), this.#outgoing());
+    this.#update({
+      audio: "system",
+      error: undefined,
+      warnings: [],
+    });
+  }
+
   async #addSystemAudio() {
+    if (this.#addingAudio || this.#state.phase !== "sharing") {
+      return;
+    }
+
     const roomId = this.#signaling.getSnapshot().room?.id;
     const generation = this.#generation;
+    this.#addingAudio = true;
+    this.#update({ audioPending: true, error: undefined });
 
     try {
       const track = await captureSystemAudio();
@@ -199,23 +222,16 @@ export class HostBroadcast {
         return;
       }
 
-      this.#audio?.stop();
-      this.#audio = track;
-      track.addEventListener("ended", () => {
-        if (this.#audio === track) {
-          this.removeSystemAudio();
-        }
-      });
-      replaceTracks(this.#viewers.values(), this.#outgoing());
-      this.#update({
-        audio: "system",
-        error: undefined,
-        warnings: [],
-      });
+      this.#attachSystemAudio(track);
     } catch (error) {
-      this.#update({
-        error: error instanceof CaptureError ? error.message : UNEXPECTED,
-      });
+      if (this.#hosting(roomId) && generation === this.#generation) {
+        this.#update({
+          error: error instanceof CaptureError ? error.message : UNEXPECTED,
+        });
+      }
+    } finally {
+      this.#addingAudio = false;
+      this.#update({ audioPending: false });
     }
   }
 

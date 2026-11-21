@@ -30,7 +30,13 @@ function uniqueObjectIds(
   const ids = new Set<number>();
 
   for (const node of nodes) {
-    ids.add(node.clientId ?? node.id);
+    // Only destroy the owning client when it is a pw-loopback client; never kill pipewire-pulse.
+    const targetId =
+      node.group.startsWith("pw-loopback-") && node.clientId !== undefined
+        ? node.clientId
+        : node.id;
+
+    ids.add(targetId);
   }
 
   return [...ids];
@@ -46,6 +52,7 @@ export class SystemAudioService implements SystemAudioCapture {
   #syncTimer: ReturnType<typeof setInterval> | undefined;
   #inFlight: Promise<void> | undefined;
   #startPromise: Promise<void> | undefined;
+  #initialized = false;
   #stopped = false;
 
   constructor(backend: PipeWireBackend, options: SystemAudioOptions = {}) {
@@ -77,7 +84,7 @@ export class SystemAudioService implements SystemAudioCapture {
   }
 
   async sync() {
-    if (this.#stopped || this.#loopback === undefined) {
+    if (this.#stopped || !this.#initialized) {
       return;
     }
 
@@ -113,7 +120,10 @@ export class SystemAudioService implements SystemAudioCapture {
       this.#loopback = undefined;
     }
 
-    await this.#cleanupLeftovers();
+    if (this.#initialized) {
+      await this.#cleanupLeftovers();
+      this.#initialized = false;
+    }
   }
 
   async #startInternal() {
@@ -121,24 +131,20 @@ export class SystemAudioService implements SystemAudioCapture {
       return;
     }
 
+    this.#initialized = true;
     await this.#cleanupLeftovers();
 
     if (this.#stopped) {
       return;
     }
 
-    const loopback = await this.#backend.spawnLoopback();
+    const started = await this.#ensureLoopback();
 
-    if (this.#stopped) {
-      await loopback.stop();
-
-      return;
+    if (started) {
+      await this.#waitAndSync(STARTUP_POLL_ATTEMPTS);
     }
 
-    this.#loopback = loopback;
-    await this.#waitAndSync(STARTUP_POLL_ATTEMPTS);
-
-    if (!this.#stopped) {
+    if (!this.#stopped && this.#syncTimer === undefined) {
       this.#syncTimer = setInterval(() => {
         this.sync().catch(() => {
           // A transient pw-dump/pw-link failure retries on the next tick.
@@ -146,6 +152,32 @@ export class SystemAudioService implements SystemAudioCapture {
       }, this.#syncIntervalMs);
       this.#syncTimer.unref();
     }
+  }
+
+  async #ensureLoopback(): Promise<boolean> {
+    if (this.#loopback !== undefined && this.#loopback.isAlive()) {
+      return true;
+    }
+
+    this.#loopback = undefined;
+
+    let loopback: LoopbackHandle;
+
+    try {
+      loopback = await this.#backend.spawnLoopback();
+    } catch {
+      return false;
+    }
+
+    if (this.#stopped) {
+      await loopback.stop();
+
+      return false;
+    }
+
+    this.#loopback = loopback;
+
+    return true;
   }
 
   async #waitAndSync(remaining: number): Promise<void> {
@@ -162,7 +194,15 @@ export class SystemAudioService implements SystemAudioCapture {
   }
 
   async #tryInitialSync(): Promise<boolean> {
-    const graph = parsePipeWireDump(await this.#backend.dump());
+    let rawDump: string;
+
+    try {
+      rawDump = await this.#backend.dump();
+    } catch {
+      return false;
+    }
+
+    const graph = parsePipeWireDump(rawDump);
 
     if (findCaptureNode(graph) === undefined) {
       return false;
@@ -174,6 +214,10 @@ export class SystemAudioService implements SystemAudioCapture {
   }
 
   async #performSync() {
+    if (!(await this.#ensureLoopback()) || this.#stopped) {
+      return;
+    }
+
     const graph = parsePipeWireDump(await this.#backend.dump());
 
     if (this.#stopped) {

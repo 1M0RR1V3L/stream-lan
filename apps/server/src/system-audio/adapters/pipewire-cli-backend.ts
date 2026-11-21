@@ -83,16 +83,25 @@ async function stopChildProcess(child: ReturnType<typeof spawn>) {
 
   child.kill("SIGTERM");
 
-  const exited = await Promise.race([
-    once(child, "exit").then(() => true),
-    delay(STOP_FORCE_MS, false),
-  ]);
+  const controller = new AbortController();
 
-  if (!exited && child.exitCode === null && child.signalCode === null) {
-    child.kill("SIGKILL");
-    await once(child, "exit").catch(() => {
-      // Child already terminated.
-    });
+  try {
+    const exited = await Promise.race([
+      once(child, "exit").then(() => true),
+      delay(STOP_FORCE_MS, false, {
+        ref: false,
+        signal: controller.signal,
+      }).catch(() => false),
+    ]);
+
+    if (!exited && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => {
+        // Child already terminated.
+      });
+    }
+  } finally {
+    controller.abort();
   }
 }
 
@@ -151,6 +160,7 @@ export function createPipeWireCliBackend(): PipeWireBackend {
       await once(child, "spawn");
 
       return {
+        isAlive: () => child.exitCode === null && child.signalCode === null,
         stop: async () => {
           await stopChildProcess(child);
         },

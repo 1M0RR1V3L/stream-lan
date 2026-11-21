@@ -67,6 +67,7 @@ export function isExcludedCallApp(
   const candidates = [
     node.applicationName,
     node.processBinary,
+    node.portalAppId,
     node.name,
     node.mediaName,
   ]

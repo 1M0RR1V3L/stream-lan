@@ -27,6 +27,7 @@ const AudioSource = (props: { state: BroadcastState }) => (
         <Button
           variant="outline"
           className="self-start"
+          disabled={props.state.audioPending}
           onClick={() => {
             broadcast.addSystemAudio();
           }}

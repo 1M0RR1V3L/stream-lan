@@ -59,7 +59,7 @@ export async function buildApp(options: AppOptions) {
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
   const systemAudio = options.systemAudio ?? createDefaultSystemAudio();
 
-  app.addHook("onReady", async () => {
+  app.addHook("onListen", async () => {
     await systemAudio.start();
   });
 

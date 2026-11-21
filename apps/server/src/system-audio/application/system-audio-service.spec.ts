@@ -11,7 +11,9 @@ interface FakeBackendState {
   available: boolean;
   created: [number, number][];
   destroyed: number[];
+  dumpErrorsRemaining: number;
   dumpJson: string;
+  loopbackAlive: boolean;
   loopbackStopped: boolean;
   pulseCleaned: number;
   removed: number[];
@@ -23,7 +25,9 @@ function createFakeBackend(overrides: Partial<FakeBackendState> = {}) {
     available: true,
     created: [],
     destroyed: [],
+    dumpErrorsRemaining: 0,
     dumpJson: "[]",
+    loopbackAlive: true,
     loopbackStopped: false,
     pulseCleaned: 0,
     removed: [],
@@ -41,16 +45,26 @@ function createFakeBackend(overrides: Partial<FakeBackendState> = {}) {
     destroyObject: (objectId) => {
       state.destroyed.push(objectId);
     },
-    dump: () => state.dumpJson,
+    dump: () => {
+      if (state.dumpErrorsRemaining > 0) {
+        state.dumpErrorsRemaining -= 1;
+        throw new Error("pw-dump transient timeout");
+      }
+
+      return state.dumpJson;
+    },
     isAvailable: () => state.available,
     removeLink: (linkId) => {
       state.removed.push(linkId);
     },
     spawnLoopback: () => {
       state.spawnCount += 1;
+      state.loopbackAlive = true;
 
       return {
+        isAlive: () => state.loopbackAlive,
         stop: () => {
+          state.loopbackAlive = false;
           state.loopbackStopped = true;
         },
       };
@@ -74,6 +88,7 @@ interface DumpItem {
       "audio.channel"?: string;
       "client.id"?: number;
       "media.class"?: string;
+      "node.group"?: string;
       "node.id"?: number;
       "node.name"?: string;
       "node.virtual"?: boolean;
@@ -90,6 +105,7 @@ function sampleDump(options: { includeLeftover?: boolean } = {}): string {
         props: {
           "client.id": 100,
           "media.class": "Stream/Input/Audio",
+          "node.group": "pw-loopback-42",
           "node.name": VIRTUAL_CAPTURE_NAME,
           "node.virtual": true,
         },
@@ -149,7 +165,7 @@ function sampleDump(options: { includeLeftover?: boolean } = {}): string {
       id: 9,
       info: {
         props: {
-          "client.id": 100,
+          "client.id": 777,
           "media.class": "Audio/Source",
           "node.name": VIRTUAL_SOURCE_NAME,
         },
@@ -169,6 +185,7 @@ function updatedDump(): string {
         props: {
           "client.id": 100,
           "media.class": "Stream/Input/Audio",
+          "node.group": "pw-loopback-42",
           "node.name": VIRTUAL_CAPTURE_NAME,
           "node.virtual": true,
         },
@@ -218,7 +235,7 @@ function updatedDump(): string {
 }
 
 describe(SystemAudioService, () => {
-  it("acts as a no-op when PipeWire tools are unavailable", async () => {
+  it("acts as a no-op without touching PipeWire when tools are unavailable", async () => {
     const { backend, state } = createFakeBackend({ available: false });
     const service = new SystemAudioService(backend, { startupPollMs: 1 });
 
@@ -227,10 +244,11 @@ describe(SystemAudioService, () => {
     await service.stop();
 
     expect(state.spawnCount).toBe(0);
+    expect(state.pulseCleaned).toBe(0);
     expect(state.created).toStrictEqual([]);
   });
 
-  it("cleans leftovers on startup, links non-call streams, and tears down cleanly on stop", async () => {
+  it("cleans leftovers safely (never destroying non-loopback clients), links streams, and tears down", async () => {
     const { backend, state } = createFakeBackend({
       dumpJson: sampleDump({ includeLeftover: true }),
     });
@@ -243,7 +261,7 @@ describe(SystemAudioService, () => {
     await service.start();
 
     expect(state.pulseCleaned).toBe(1);
-    expect(state.destroyed).toStrictEqual([100]);
+    expect(state.destroyed).toStrictEqual([100, 9]);
     expect(state.spawnCount).toBe(1);
     expect(state.created).toStrictEqual([[21, 11]]);
 
@@ -253,8 +271,9 @@ describe(SystemAudioService, () => {
     expect(state.pulseCleaned).toBe(2);
   });
 
-  it("syncs added and removed playback streams dynamically while active", async () => {
+  it("survives transient dump errors on startup and respawns if pw-loopback dies", async () => {
     const { backend, state } = createFakeBackend({
+      dumpErrorsRemaining: 2,
       dumpJson: sampleDump(),
     });
 
@@ -264,11 +283,14 @@ describe(SystemAudioService, () => {
     });
 
     await service.start();
+    expect(state.spawnCount).toBe(1);
     expect(state.created).toStrictEqual([[21, 11]]);
 
+    state.loopbackAlive = false;
     state.dumpJson = updatedDump();
     await service.sync();
 
+    expect(state.spawnCount).toBe(2);
     expect(state.removed).toStrictEqual([900]);
     expect(state.created).toStrictEqual([
       [21, 11],

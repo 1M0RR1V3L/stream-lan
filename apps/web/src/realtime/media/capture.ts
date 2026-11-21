@@ -86,6 +86,7 @@ export const AUDIO_ERRORS = new Map([
     'Audio device permission was blocked. Allow it so the browser can see the "stream-lan" virtual system-audio device (physical microphones are never shared).',
   ],
   ["NotFoundError", MISSING_VIRTUAL_AUDIO],
+  ["OverconstrainedError", MISSING_VIRTUAL_AUDIO],
   [
     "NotReadableError",
     'The "stream-lan" virtual system-audio device is busy or unavailable.',
@@ -100,7 +101,7 @@ export function mediaFailure(
   const known = error === undefined ? undefined : messages.get(error.name);
 
   const fallback =
-    error === undefined
+    error === undefined || error.message === ""
       ? "Could not start the capture."
       : `Could not start the capture: ${error.message}`;
 
