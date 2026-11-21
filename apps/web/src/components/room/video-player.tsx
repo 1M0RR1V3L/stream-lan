@@ -15,7 +15,7 @@ const OVERLAY_BUTTON =
   "text-white hover:bg-white/15 hover:text-white dark:hover:bg-white/15";
 
 const HOVER_VISIBLE =
-  "pointer-events-none opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[button:focus-visible]:pointer-events-auto group-has-[button:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
+  "pointer-events-none opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
 
 const Controls = (props: {
   player: Player;
@@ -29,7 +29,7 @@ const Controls = (props: {
 
   return (
     <div
-      className={`absolute inset-x-0 bottom-0 flex items-center gap-2 bg-linear-to-t from-black/85 via-black/45 to-transparent px-3 pt-8 pb-2 text-white ${HOVER_VISIBLE}`}
+      className={`absolute inset-x-0 bottom-0 flex flex-wrap items-center gap-x-2 gap-y-1 bg-linear-to-t from-black/85 via-black/45 to-transparent px-3 pt-8 pb-2 text-white ${HOVER_VISIBLE}`}
     >
       <Button
         className={OVERLAY_BUTTON}
@@ -49,9 +49,12 @@ const Controls = (props: {
         step={0.05}
         value={state.muted ? 0 : state.volume}
         aria-label="Volume"
-        className="h-1 w-20 cursor-pointer accent-white"
+        className="h-1 w-20 min-w-0 shrink cursor-pointer accent-white"
         onChange={(event) => {
           player.setVolume(event.currentTarget.valueAsNumber);
+        }}
+        onPointerUp={(event) => {
+          event.currentTarget.blur();
         }}
       />
       <Button
@@ -122,7 +125,7 @@ const VideoPlayer = (props: {
         aspectRatio: String(ratio),
         maxWidth: `calc(100cqh * ${ratio})`,
       }}
-      className="group relative w-full bg-black [&:fullscreen]:aspect-auto! [&:fullscreen]:h-full! [&:fullscreen]:max-w-none!"
+      className="group relative w-full overflow-hidden bg-black [&:fullscreen]:aspect-auto! [&:fullscreen]:h-full! [&:fullscreen]:max-w-none!"
     >
       {/* Captions do not exist for a live screen share. */}
       {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
@@ -139,7 +142,7 @@ const VideoPlayer = (props: {
       )}
       {props.status === undefined && state.muted ? (
         <Button
-          className={`absolute top-1/2 left-1/2 -translate-1/2 shadow-lg ${HOVER_VISIBLE}`}
+          className={`absolute top-1/2 left-1/2 z-10 -translate-1/2 shadow-lg ${HOVER_VISIBLE}`}
           onClick={() => {
             player.unmute();
           }}
