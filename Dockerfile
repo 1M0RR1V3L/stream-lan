@@ -31,7 +31,7 @@ FROM caddy:${CADDY_VERSION}-alpine AS caddy
 FROM ${DISTROLESS_NODE} AS server
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=server-build /repo/apps/server/dist/ ./dist/
+COPY --from=server-build /repo/web/apps/server/dist/ ./dist/
 CMD ["dist/index.mjs"]
 
 # The caddy binary is static; scratch drops the Alpine userland around it. It runs as
@@ -44,7 +44,7 @@ COPY --from=caddy /data /data
 COPY --from=caddy /tmp /tmp
 COPY --from=caddy /etc/ssl/certs /etc/ssl/certs
 COPY --from=caddy /etc/mime.types /etc/mime.types
-COPY caddy/docker.Caddyfile /etc/caddy/Caddyfile
-COPY caddy/routes /etc/caddy/routes
-COPY --from=web-build /repo/apps/web/dist /srv
+COPY web/caddy/docker.Caddyfile /etc/caddy/Caddyfile
+COPY web/caddy/routes /etc/caddy/routes
+COPY --from=web-build /repo/web/apps/web/dist /srv
 CMD ["/usr/bin/caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]

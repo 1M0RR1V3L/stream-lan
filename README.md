@@ -6,12 +6,12 @@ Compartilhamento de tela e áudio do sistema P2P, com baixa latência, entre ami
 - **Mídia:** WebRTC direto entre host e espectadores (UDP)
 - **Frontend:** React + Vite + Tailwind + TanStack Router (SPA)
 - **Edge:** Caddy (build estático + proxy de `/ws`)
-- **Monorepo:** pnpm workspaces
+- **Monorepo:** dois projetos: `web/` (pnpm workspaces) e `native/` (host nativo em C++, CMake)
 - **Status:** Fase 1 em andamento. Sinalização, salas e mídia WebRTC (mesh, H.264, player, stats) prontas; falta o teste pelo ZeroTier.
 
 ## Instalação
 
-Node, pnpm e Caddy vêm do `mise.toml`; nada é instalado globalmente.
+Node, pnpm, Caddy, CMake e Ninja vêm do `mise.toml`; nada é instalado globalmente. O compilador C++ do host nativo fica fora do mise (seção [Host nativo](#host-nativo)).
 
 ```bash
 mise install
@@ -25,7 +25,7 @@ Na máquina de quem transmite, um comando por terminal:
 ```bash
 mise exec -- pnpm build
 mise exec -- pnpm --filter @stream-lan/server start  # sinalização em 127.0.0.1:3001
-mise exec -- caddy run                                # SPA e /ws em :3000
+mise exec -- caddy run --config web/Caddyfile         # SPA e /ws em :3000
 ```
 
 O host abre `http://localhost:3000`; os espectadores abrem `http://<IP_DO_HOST>:3000`. Por que não há HTTPS na Fase 1: [DECISIONS.md](DECISIONS.md#9-infraestrutura).
@@ -68,14 +68,22 @@ Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
 
 ```text
 stream-lan/
-├── packages/
-│   ├── shared/        # Contrato Valibot (mensagens WebSocket, SDP/ICE, estado da sala) e IDs nanoid
-│   └── ui/            # Componentes shadcn sobre Base UI
-├── apps/
-│   ├── server/        # Fastify, hexagonal por domínio: sessions, rooms, signaling, transport/ws
-│   └── web/           # React + Vite + TanStack Router (captura de tela, player, controles de sala)
-├── Caddyfile          # Edge (SPA + proxy de /ws)
-├── mise.toml          # Versões de Node, pnpm e Caddy
+├── web/                 # Versão web (TypeScript)
+│   ├── packages/
+│   │   ├── shared/      # Contrato Valibot (mensagens WebSocket, SDP/ICE, estado da sala) e IDs nanoid
+│   │   └── ui/          # Componentes shadcn sobre Base UI
+│   ├── apps/
+│   │   ├── server/      # Fastify, hexagonal por domínio: sessions, rooms, signaling, transport/ws
+│   │   └── web/         # React + Vite + TanStack Router (captura de tela, player, controles de sala)
+│   ├── caddy/           # Rotas compartilhadas e o Caddyfile da imagem Docker
+│   ├── Caddyfile        # Edge local (SPA + proxy de /ws)
+│   └── tsconfig.json    # Base que todo pacote TypeScript estende
+├── native/              # Host nativo (C++20, CMake): captura e encode no Windows e no Linux
+│   └── src/platform/    # Um backend por SO, atrás de platform.hpp
+├── Dockerfile           # Imagens do servidor e do Caddy (contexto na raiz, por causa do workspace)
+├── compose.yaml
+├── mise.toml            # Versões de Node, pnpm, Caddy, CMake e Ninja
+├── package.json         # Scripts do workspace web, rodados da raiz
 └── pnpm-workspace.yaml
 ```
 
@@ -84,7 +92,7 @@ stream-lan/
 - [ ] **Fase 0 (spike):** validar ICE pelo ZeroTier, medir latência real, testar áudio do sistema
 - [ ] **Fase 1 (MVP web):** sessão completa de ponta a ponta: salas, transmissão com áudio, player, reconexão
 - [ ] **Fase 2:** Docker, HTTPS real, lobby central, presets de qualidade, avaliar SFU
-- [ ] **Fase 3:** host nativo (Rust), se as medições justificarem
+- [ ] **Fase 3:** host nativo em C++ (`native/`), no Windows e no Linux
 
 Detalhes em [DECISIONS.md](DECISIONS.md#2-roadmap).
 
@@ -98,3 +106,20 @@ mise exec -- pnpm test
 
 - O hook de pre-push roda `check` e `test`; o CI roda os mesmos e o `build` em cada PR.
 - Regras de código e arquitetura para agentes: [AGENTS.md](AGENTS.md).
+
+## Host nativo
+
+Fica em `native/` e, por enquanto, é só o esqueleto: compila nos dois sistemas e escolhe o backend do SO. Os espectadores continuam no navegador.
+
+Pré-requisitos fora do mise:
+
+- **Windows:** Visual Studio 2022 ou mais novo (basta o Build Tools) com a carga "Desenvolvimento para desktop com C++".
+- **Linux:** GCC 13+ ou Clang 17+ (`sudo apt install build-essential` no Ubuntu).
+
+```bash
+cd native
+mise exec -- cmake --preset windows                 # ou: --preset linux
+mise exec -- cmake --build --preset windows-debug   # ou: linux-debug
+```
+
+O executável sai em `native/build/<preset>/<Debug|Release>/stream-lan-host`.
