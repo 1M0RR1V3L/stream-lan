@@ -1,14 +1,22 @@
 export interface PlayerState {
+  aspectRatio: number | undefined;
   muted: boolean;
   volume: number;
   pictureInPicture: boolean;
 }
 
 const initialPlayer: PlayerState = {
+  aspectRatio: undefined,
   muted: true,
   pictureInPicture: false,
   volume: 1,
 };
+
+function videoAspect(video: HTMLVideoElement): number | undefined {
+  return video.videoWidth > 0 && video.videoHeight > 0
+    ? video.videoWidth / video.videoHeight
+    : undefined;
+}
 
 function ignore() {
   // `play()` rejects when a newer stream interrupts it, and the newer one plays instead.
@@ -73,6 +81,7 @@ export class Player {
   #bind(video: HTMLVideoElement) {
     const sync = () => {
       this.#update({
+        aspectRatio: videoAspect(video),
         muted: video.muted,
         pictureInPicture: document.pictureInPictureElement === video,
         volume: video.volume,
@@ -83,6 +92,9 @@ export class Player {
       "volumechange",
       "enterpictureinpicture",
       "leavepictureinpicture",
+      "loadedmetadata",
+      "resize",
+      "emptied",
     ];
 
     video.muted = true;
@@ -107,6 +119,11 @@ export class Player {
 
     if (video !== undefined && video.srcObject !== (this.#stream ?? null)) {
       video.srcObject = this.#stream ?? null;
+
+      if (this.#stream === undefined) {
+        this.#update({ aspectRatio: undefined });
+      }
+
       video.play().catch(ignore);
     }
   }

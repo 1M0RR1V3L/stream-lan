@@ -9,6 +9,14 @@ import type { Player, PlayerState } from "@/realtime/player";
 
 import StatsOverlay from "./stats-overlay";
 
+const DEFAULT_ASPECT = 16 / 9;
+
+const OVERLAY_BUTTON =
+  "text-white hover:bg-white/15 hover:text-white dark:hover:bg-white/15";
+
+const HOVER_VISIBLE =
+  "pointer-events-none opacity-0 transition-opacity duration-200 group-hover:pointer-events-auto group-hover:opacity-100 group-has-[button:focus-visible]:pointer-events-auto group-has-[button:focus-visible]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100";
+
 const Controls = (props: {
   player: Player;
   state: PlayerState;
@@ -20,8 +28,11 @@ const Controls = (props: {
   const { player, state, statsButton, statsOpen } = props;
 
   return (
-    <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/60 p-2 text-white">
+    <div
+      className={`absolute inset-x-0 bottom-0 flex items-center gap-2 bg-linear-to-t from-black/85 via-black/45 to-transparent px-3 pt-8 pb-2 text-white ${HOVER_VISIBLE}`}
+    >
       <Button
+        className={OVERLAY_BUTTON}
         size="icon"
         variant="ghost"
         aria-label={state.muted ? "Unmute" : "Mute"}
@@ -38,12 +49,13 @@ const Controls = (props: {
         step={0.05}
         value={state.muted ? 0 : state.volume}
         aria-label="Volume"
+        className="h-1 w-20 cursor-pointer accent-white"
         onChange={(event) => {
           player.setVolume(event.currentTarget.valueAsNumber);
         }}
       />
       <Button
-        className="ml-auto text-white/60"
+        className={`ml-auto ${OVERLAY_BUTTON} text-white/75`}
         size="xs"
         variant="ghost"
         aria-keyshortcuts="S"
@@ -55,6 +67,7 @@ const Controls = (props: {
       </Button>
       {document.pictureInPictureEnabled ? (
         <Button
+          className={OVERLAY_BUTTON}
           size="icon"
           variant="ghost"
           aria-label="Picture-in-picture"
@@ -67,6 +80,7 @@ const Controls = (props: {
         </Button>
       ) : null}
       <Button
+        className={OVERLAY_BUTTON}
         size="icon"
         variant="ghost"
         aria-label="Full screen"
@@ -99,8 +113,17 @@ const VideoPlayer = (props: {
     statsButton.current?.focus();
   };
 
+  const ratio = state.aspectRatio ?? DEFAULT_ASPECT;
+
   return (
-    <div ref={frame} className="relative aspect-video bg-black">
+    <div
+      ref={frame}
+      style={{
+        aspectRatio: String(ratio),
+        maxWidth: `calc(100cqh * ${ratio})`,
+      }}
+      className="group relative w-full bg-black [&:fullscreen]:aspect-auto! [&:fullscreen]:h-full! [&:fullscreen]:max-w-none!"
+    >
       {/* Captions do not exist for a live screen share. */}
       {/* oxlint-disable-next-line jsx-a11y/media-has-caption */}
       <video
@@ -116,7 +139,7 @@ const VideoPlayer = (props: {
       )}
       {props.status === undefined && state.muted ? (
         <Button
-          className="absolute top-1/2 left-1/2 -translate-1/2"
+          className={`absolute top-1/2 left-1/2 -translate-1/2 shadow-lg ${HOVER_VISIBLE}`}
           onClick={() => {
             player.unmute();
           }}

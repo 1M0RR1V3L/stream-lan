@@ -2,30 +2,87 @@ import { formatInviteCode, normalizeInviteCode } from "@stream-lan/shared";
 import type { RoomState } from "@stream-lan/shared";
 import { buttonVariants } from "@stream-lan/ui/components/button";
 import { Link } from "@tanstack/react-router";
+import { LogOut } from "lucide-react";
 
 import { signaling, useBroadcast, useSignaling } from "@/realtime/hooks";
 import type { SignalingState } from "@/realtime/state";
 
+import PeerName from "./peer-name";
 import { LiveDot } from "./share-controls";
 
-/** The room the URL names, but only once this tab hosts it; joining and watching show nothing. */
-function hostedRoom(
+function activeRoom(
   state: SignalingState,
   code: string
-): RoomState | undefined {
+): { role: "host" | "viewer"; room: RoomState } | undefined {
   const { room, role } = state;
 
-  return role === "host" && room?.inviteCode === normalizeInviteCode(code)
-    ? room
-    : undefined;
+  if (
+    role === undefined ||
+    room === undefined ||
+    room.inviteCode !== normalizeInviteCode(code)
+  ) {
+    return undefined;
+  }
+
+  return { role, room };
 }
+
+/** True once this tab is watching the room in the URL; other routes keep the narrow layout. */
+export function useWatchingRoom(code: string | undefined): boolean {
+  const { room, role } = useSignaling();
+
+  return (
+    code !== undefined &&
+    role === "viewer" &&
+    room?.inviteCode === normalizeInviteCode(code)
+  );
+}
+
+const HostRoomMeta = (props: { room: RoomState }) => {
+  const { phase } = useBroadcast();
+
+  return (
+    <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
+      {props.room.visibility === "listed" ? "Public" : "Private"}
+      {props.room.hasPassword ? " · password" : ""}
+      {phase === "sharing" ? (
+        <>
+          <span aria-hidden>·</span>
+          <LiveDot still />
+          <span className="text-foreground font-medium">Live</span>
+        </>
+      ) : null}
+    </span>
+  );
+};
+
+const ViewerRoomMeta = (props: { room: RoomState }) => {
+  const live = props.room.hostConnected && props.room.streamState === "sharing";
+
+  return (
+    <span className="text-muted-foreground flex flex-wrap items-center gap-1.5 text-xs">
+      <span aria-hidden>·</span>
+      <span className="text-foreground font-medium">
+        <PeerName peer={props.room.host} />
+      </span>
+      <span aria-hidden>·</span>
+      <span>{props.room.viewers.length} watching</span>
+      {live ? (
+        <>
+          <span aria-hidden>·</span>
+          <LiveDot still />
+          <span className="text-foreground font-medium">Live</span>
+        </>
+      ) : null}
+    </span>
+  );
+};
 
 /** Invite code and status, next to the app name in the page header. */
 export const RoomTitle = (props: { code: string }) => {
-  const room = hostedRoom(useSignaling(), props.code);
-  const { phase } = useBroadcast();
+  const active = activeRoom(useSignaling(), props.code);
 
-  if (room === undefined) {
+  if (active === undefined) {
     return null;
   }
 
@@ -33,25 +90,25 @@ export const RoomTitle = (props: { code: string }) => {
     <>
       <span aria-hidden className="bg-border h-4 w-px" />
       <h1 className="font-mono text-sm font-semibold tracking-widest">
-        {formatInviteCode(room.inviteCode)}
+        {formatInviteCode(active.room.inviteCode)}
       </h1>
-      <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-        {room.visibility === "listed" ? "Public" : "Private"}
-        {room.hasPassword ? " · password" : ""}
-        {phase === "sharing" ? (
-          <>
-            <span aria-hidden>·</span>
-            <LiveDot still />
-            <span className="text-foreground font-medium">Live</span>
-          </>
-        ) : null}
-      </span>
+      {active.role === "host" ? (
+        <HostRoomMeta room={active.room} />
+      ) : (
+        <ViewerRoomMeta room={active.room} />
+      )}
     </>
   );
 };
 
-export const EndRoomLink = (props: { code: string }) =>
-  hostedRoom(useSignaling(), props.code) === undefined ? null : (
+export const RoomActionLink = (props: { code: string }) => {
+  const active = activeRoom(useSignaling(), props.code);
+
+  if (active === undefined) {
+    return null;
+  }
+
+  return (
     <Link
       to="/"
       onClick={() => {
@@ -59,6 +116,14 @@ export const EndRoomLink = (props: { code: string }) =>
       }}
       className={buttonVariants({ size: "sm", variant: "destructive" })}
     >
-      End room
+      {active.role === "host" ? (
+        "End room"
+      ) : (
+        <>
+          <LogOut />
+          Leave room
+        </>
+      )}
     </Link>
   );
+};
