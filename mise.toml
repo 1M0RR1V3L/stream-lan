@@ -2,3 +2,7 @@
 node = "24.22.3"
 pnpm = "12.21.0"
 caddy = "2.11.9"
+# Native host (native/). The C++ compiler stays outside mise: MSVC on Windows, GCC or
+# Clang from the distro on Linux.
+cmake = "4.4.5"
+ninja = "1.13.2"
