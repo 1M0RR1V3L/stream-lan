@@ -1,49 +1,43 @@
 import { Button } from "@stream-lan/ui/components/button";
-import { Mic } from "lucide-react";
-import { useId } from "react";
+import { Volume2, VolumeX } from "lucide-react";
 
 import { broadcast } from "@/realtime/hooks";
 import type { BroadcastState } from "@/realtime/host-broadcast";
 
-const InputPicker = (props: { state: BroadcastState }) => {
-  const inputId = useId();
-
-  return (
-    <div className="flex flex-col gap-1.5 text-xs">
-      <label htmlFor={inputId}>Audio input</label>
-      <select
-        id={inputId}
-        className="border p-1"
-        value={props.state.inputId}
-        onChange={(event) => {
-          broadcast.addAudioInput(event.currentTarget.value);
-        }}
-      >
-        {props.state.inputs.map((input) => (
-          <option key={input.deviceId} value={input.deviceId}>
-            {input.label === "" ? "Unnamed input" : input.label}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-};
-
-/** Offered when the capture came without audio (a window, or Linux without the flag). */
+/** Offered when screen capture lacks audio, using only the managed `stream-lan` virtual device. */
 const AudioSource = (props: { state: BroadcastState }) => (
-  <div className="flex max-w-md flex-col gap-3">
-    {props.state.audio === "input" ? (
-      <InputPicker state={props.state} />
+  <div className="flex max-w-md flex-col gap-2">
+    {props.state.audio === "system" ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-muted-foreground text-xs">
+          System audio active (call apps excluded)
+        </span>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            broadcast.removeSystemAudio();
+          }}
+        >
+          <VolumeX /> Remove system audio
+        </Button>
+      </div>
     ) : (
-      <Button
-        variant="outline"
-        className="self-start"
-        onClick={() => {
-          broadcast.addAudioInput();
-        }}
-      >
-        <Mic /> Add audio source
-      </Button>
+      <div className="flex flex-col gap-1.5">
+        <Button
+          variant="outline"
+          className="self-start"
+          onClick={() => {
+            broadcast.addSystemAudio();
+          }}
+        >
+          <Volume2 /> Add system audio
+        </Button>
+        <p className="text-muted-foreground text-xs">
+          Linux: captures desktop playback through the stream-lan virtual device
+          without microphones or call apps.
+        </p>
+      </div>
     )}
   </div>
 );

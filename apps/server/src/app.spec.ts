@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { buildApp } from "./app.ts";
+import { createNoopSystemAudio } from "./system-audio/adapters/noop-system-audio.ts";
 
 // Enough shape to assert on; the exact contract is covered by gateway.spec.ts.
 const FrameSchema = v.pipe(
@@ -41,7 +42,10 @@ describe("/ws", () => {
   });
 
   it("speaks JSON frames end to end, from hello to a created room", async () => {
-    app = await buildApp({ maxViewers: 6 });
+    app = await buildApp({
+      maxViewers: 6,
+      systemAudio: createNoopSystemAudio(),
+    });
     await app.ready();
     const socket = await app.injectWS("/ws");
     const received = collect(socket, 3);
@@ -68,7 +72,10 @@ describe("/ws", () => {
   });
 
   it("answers binary frames with an error instead of crashing", async () => {
-    app = await buildApp({ maxViewers: 6 });
+    app = await buildApp({
+      maxViewers: 6,
+      systemAudio: createNoopSystemAudio(),
+    });
     await app.ready();
     const socket = await app.injectWS("/ws");
     const received = collect(socket, 1);
@@ -79,5 +86,30 @@ describe("/ws", () => {
       { code: "invalid-message", type: "error" },
     ]);
     socket.terminate();
+  });
+
+  it("starts and stops the system audio adapter with the server lifecycle", async () => {
+    let started = 0;
+    let stopped = 0;
+
+    app = await buildApp({
+      maxViewers: 6,
+      systemAudio: {
+        start: () => {
+          started += 1;
+        },
+        stop: () => {
+          stopped += 1;
+        },
+      },
+    });
+
+    await app.ready();
+    expect(started).toBe(1);
+    expect(stopped).toBe(0);
+
+    await app.close();
+    expect(stopped).toBe(1);
+    app = undefined;
   });
 });
