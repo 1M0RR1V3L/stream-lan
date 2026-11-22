@@ -6,7 +6,39 @@ export type ShareMode = "game" | "text";
 
 export type CaptureWarning = "window-without-audio" | "call-echo";
 
-export type AudioKind = "none" | "capture" | "input";
+export type AudioKind = "none" | "capture" | "system";
+
+export type AudioDeviceEntry = Pick<
+  MediaDeviceInfo,
+  "deviceId" | "kind" | "label"
+>;
+
+export interface SystemAudioTrack {
+  label: string;
+  stop: () => void;
+}
+
+export interface SystemAudioDevices<
+  TTrack extends SystemAudioTrack = MediaStreamTrack,
+> {
+  enumerateDevices: () => Promise<readonly AudioDeviceEntry[]>;
+  getUserMedia: (constraints: MediaStreamConstraints) => Promise<{
+    getAudioTracks: () => readonly TTrack[];
+    getTracks: () => readonly TTrack[];
+  }>;
+}
+
+export interface CaptureStreamInfo {
+  getAudioTracks: () => readonly unknown[];
+  getVideoTracks: () => readonly { getSettings: () => MediaTrackSettings }[];
+}
+
+export const VIRTUAL_AUDIO_LABEL = "stream-lan";
+
+const SYNTHETIC_DEVICE_IDS = new Set(["", "communications", "default"]);
+
+const MISSING_VIRTUAL_AUDIO =
+  'The "stream-lan" virtual system-audio device was not found. Make sure the stream-lan server is running on a Linux PipeWire host, or share a browser tab with audio instead.';
 
 /** A failure whose message is ready to show the host. */
 export class CaptureError extends Error {
@@ -51,15 +83,13 @@ export const CAPTURE_ERRORS = new Map([
 export const AUDIO_ERRORS = new Map([
   [
     "NotAllowedError",
-    "Microphone access was blocked. Allow it for this site in the browser settings, then try again.",
+    'Audio device permission was blocked. Allow it so the browser can see the "stream-lan" virtual system-audio device (physical microphones are never shared).',
   ],
-  [
-    "NotFoundError",
-    "No audio input was found. Set up the virtual microphone first.",
-  ],
+  ["NotFoundError", MISSING_VIRTUAL_AUDIO],
+  ["OverconstrainedError", MISSING_VIRTUAL_AUDIO],
   [
     "NotReadableError",
-    "That audio input is busy or unavailable. Pick another one, or check the device.",
+    'The "stream-lan" virtual system-audio device is busy or unavailable.',
   ],
 ]);
 
@@ -71,25 +101,56 @@ export function mediaFailure(
   const known = error === undefined ? undefined : messages.get(error.name);
 
   const fallback =
-    error === undefined
+    error === undefined || error.message === ""
       ? "Could not start the capture."
       : `Could not start the capture: ${error.message}`;
 
   return new CaptureError(known ?? fallback, { cause: error });
 }
 
+export function isSystemAudioLabel(label: string): boolean {
+  const normalized = label.trim().toLowerCase();
+
+  return (
+    normalized === VIRTUAL_AUDIO_LABEL ||
+    normalized.startsWith(`${VIRTUAL_AUDIO_LABEL} `) ||
+    normalized.startsWith(`${VIRTUAL_AUDIO_LABEL} (`)
+  );
+}
+
+/** Picks only the managed `stream-lan` virtual system-audio device, never a physical mic. */
+export function findSystemAudioDevice(
+  devices: readonly AudioDeviceEntry[]
+): AudioDeviceEntry | undefined {
+  return devices.find(
+    (device) =>
+      device.kind === "audioinput" &&
+      !SYNTHETIC_DEVICE_IDS.has(device.deviceId) &&
+      isSystemAudioLabel(device.label)
+  );
+}
+
+/** True only when the browser has not revealed `audioinput` device labels yet. */
+export function needsAudioLabelProbe(
+  devices: readonly AudioDeviceEntry[]
+): boolean {
+  return !devices.some(
+    (device) => device.kind === "audioinput" && device.label !== ""
+  );
+}
+
 export function audioOf(
-  keepInput: boolean,
+  keepSystem: boolean,
   captured: MediaStreamTrack | undefined
 ): AudioKind {
-  if (keepInput) {
-    return "input";
+  if (keepSystem) {
+    return "system";
   }
 
   return captured === undefined ? "none" : "capture";
 }
 
-export function stopAll(tracks: MediaStreamTrack[]) {
+export function stopAll(tracks: readonly Pick<MediaStreamTrack, "stop">[]) {
   for (const track of tracks) {
     track.stop();
   }
@@ -146,28 +207,59 @@ export async function captureDisplay(
   }
 }
 
-/** A microphone-like input, such as the Linux virtual microphone, sent as the stream's audio. */
-export async function captureAudioInput(
-  deviceId: string | undefined
-): Promise<MediaStreamTrack> {
-  requireSecureContext();
+async function probeAudioPermission<TTrack extends SystemAudioTrack>(
+  mediaDevices: SystemAudioDevices<TTrack>
+) {
+  let probe:
+    | {
+        getTracks: () => readonly TTrack[];
+      }
+    | undefined;
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    probe = await mediaDevices.getUserMedia({ audio: RAW_AUDIO });
+  } catch (error) {
+    throw mediaFailure(
+      error instanceof Error ? error : undefined,
+      AUDIO_ERRORS
+    );
+  } finally {
+    if (probe !== undefined) {
+      stopAll(probe.getTracks());
+    }
+  }
+}
+
+async function openSystemAudioTrack<TTrack extends SystemAudioTrack>(
+  mediaDevices: SystemAudioDevices<TTrack>,
+  deviceId: string
+): Promise<TTrack> {
+  try {
+    const stream = await mediaDevices.getUserMedia({
       audio: {
         ...RAW_AUDIO,
-        deviceId: deviceId === undefined ? undefined : { exact: deviceId },
+        deviceId: { exact: deviceId },
       },
     });
 
     const [track] = stream.getAudioTracks();
 
     if (track === undefined) {
+      stopAll(stream.getTracks());
       throw new DOMException("No audio track", "NotFoundError");
+    }
+
+    if (track.label !== "" && !isSystemAudioLabel(track.label)) {
+      stopAll(stream.getTracks());
+      throw new CaptureError(MISSING_VIRTUAL_AUDIO);
     }
 
     return track;
   } catch (error) {
+    if (error instanceof CaptureError) {
+      throw error;
+    }
+
     throw mediaFailure(
       error instanceof Error ? error : undefined,
       AUDIO_ERRORS
@@ -175,22 +267,51 @@ export async function captureAudioInput(
   }
 }
 
-/** Labels are empty until the page has had microphone access once. */
-export async function audioInputs(): Promise<MediaDeviceInfo[]> {
-  const devices = await navigator.mediaDevices.enumerateDevices();
+/** Binds strictly to the managed `stream-lan` virtual system-audio device, never a physical mic. */
+export async function captureSystemAudioWith<TTrack extends SystemAudioTrack>(
+  devicesApi: SystemAudioDevices<TTrack>
+): Promise<TTrack> {
+  const initial = await devicesApi.enumerateDevices();
+  let target = findSystemAudioDevice(initial);
 
-  return devices.filter((device) => device.kind === "audioinput");
+  if (target === undefined && needsAudioLabelProbe(initial)) {
+    await probeAudioPermission(devicesApi);
+    const probed = await devicesApi.enumerateDevices();
+    target = findSystemAudioDevice(probed);
+  }
+
+  if (target === undefined) {
+    throw new CaptureError(MISSING_VIRTUAL_AUDIO);
+  }
+
+  return await openSystemAudioTrack(devicesApi, target.deviceId);
+}
+
+/** Browser entry point for `captureSystemAudioWith`. */
+export async function captureSystemAudio(): Promise<MediaStreamTrack> {
+  requireSecureContext();
+
+  return await captureSystemAudioWith(navigator.mediaDevices);
+}
+
+/** Warnings for a screen capture without added virtual system audio. */
+export function videoWarnings(
+  video: Pick<MediaStreamTrack, "getSettings"> | undefined
+): CaptureWarning[] {
+  return video?.getSettings().displaySurface === "window"
+    ? ["window-without-audio"]
+    : [];
 }
 
 /** What the host should know about the capture they just picked (DECISIONS.md section 7). */
-export function captureWarnings(stream: MediaStream): CaptureWarning[] {
-  const surface = stream.getVideoTracks()[0]?.getSettings().displaySurface;
+export function captureWarnings(stream: CaptureStreamInfo): CaptureWarning[] {
+  const [video] = stream.getVideoTracks();
   const hasAudio = stream.getAudioTracks().length > 0;
 
   if (!hasAudio) {
-    return surface === "window" ? ["window-without-audio"] : [];
+    return videoWarnings(video);
   }
 
-  // System or tab audio carries whatever the call app plays, too.
-  return surface === "browser" ? [] : ["call-echo"];
+  // Browser whole-screen audio carries whatever the call app plays, too.
+  return video?.getSettings().displaySurface === "browser" ? [] : ["call-echo"];
 }

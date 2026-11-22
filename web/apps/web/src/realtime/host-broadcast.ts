@@ -1,55 +1,32 @@
 import type { ServerMessage } from "@stream-lan/shared";
 
-import { addSenders, ignore, replaceTracks, retune } from "./host-viewers.ts";
-import type { Outgoing, Viewer } from "./host-viewers.ts";
+import {
+  closeViewers,
+  ignore,
+  initialBroadcast,
+  openViewer,
+  peerStates,
+  replaceTracks,
+  retune,
+} from "./host-viewers.ts";
+import type { BroadcastState, Outgoing, Viewer } from "./host-viewers.ts";
 import {
   CaptureError,
   applyMode,
   audioOf,
-  audioInputs,
-  captureAudioInput,
   captureDisplay,
+  captureSystemAudio,
   captureWarnings,
   stopAll,
+  videoWarnings,
 } from "./media/capture.ts";
-import type { AudioKind, CaptureWarning, ShareMode } from "./media/capture.ts";
-import {
-  DEFAULT_QUALITY,
-  encodingFor,
-  videoConstraints,
-} from "./media/tuning.ts";
+import type { ShareMode } from "./media/capture.ts";
+import { encodingFor, videoConstraints } from "./media/tuning.ts";
 import type { Quality } from "./media/tuning.ts";
-import { PeerLink } from "./peer-link.ts";
 import type { SignalingClient } from "./signaling.ts";
 import { streamStateToAnnounce } from "./stream-state.ts";
 
-export interface BroadcastState {
-  phase: "idle" | "picking" | "sharing";
-  mode: ShareMode;
-  quality: Quality;
-  /** What the browser delivers after the quality ceilings, before the encoder adapts. */
-  captured: MediaTrackSettings | undefined;
-  error: string | undefined;
-  warnings: CaptureWarning[];
-  /** Where the viewers' audio comes from: the capture itself, or an added input. */
-  audio: AudioKind;
-  inputs: MediaDeviceInfo[];
-  inputId: string | undefined;
-  peers: Record<string, RTCPeerConnectionState>;
-}
-
-const initialBroadcast: BroadcastState = {
-  audio: "none",
-  captured: undefined,
-  error: undefined,
-  inputId: undefined,
-  inputs: [],
-  mode: "game",
-  peers: {},
-  phase: "idle",
-  quality: DEFAULT_QUALITY,
-  warnings: [],
-};
+export type { BroadcastState } from "./host-viewers.ts";
 
 const UNEXPECTED = "Something went wrong with the capture.";
 
@@ -64,8 +41,9 @@ export class HostBroadcast {
   readonly #signaling: SignalingClient;
   #video: MediaStreamTrack | undefined;
   #audio: MediaStreamTrack | undefined;
-  // Bumped on every new capture and every stop, so a mic prompt answered later only
-  // lands in the share it was asked for.
+  #addingAudio = false;
+  // Bumped on every new capture, stop, or audio removal so an in-flight audio
+  // request only attaches to the share it was asked for.
   #generation = 0;
 
   constructor(signaling: SignalingClient) {
@@ -93,9 +71,26 @@ export class HostBroadcast {
     this.#share().catch(ignore);
   }
 
-  /** Sends a microphone-like input (the Linux virtual microphone) as the stream's audio. */
-  addAudioInput(deviceId?: string) {
-    this.#addAudioInput(deviceId).catch(ignore);
+  /** Attaches the managed `stream-lan` virtual system-audio source without touching physical mics. */
+  addSystemAudio() {
+    this.#addSystemAudio().catch(ignore);
+  }
+
+  /** Stops the added virtual system-audio track while keeping screen sharing live. */
+  removeSystemAudio() {
+    if (this.#state.audio !== "system") {
+      return;
+    }
+
+    this.#generation += 1;
+    this.#audio?.stop();
+    this.#audio = undefined;
+    replaceTracks(this.#viewers.values(), this.#outgoing());
+    this.#update({
+      audio: "none",
+      error: undefined,
+      warnings: videoWarnings(this.#video),
+    });
   }
 
   async #share() {
@@ -191,12 +186,34 @@ export class HostBroadcast {
     this.#update({ captured: this.#video?.getSettings() });
   }
 
-  async #addAudioInput(deviceId: string | undefined) {
+  #attachSystemAudio(track: MediaStreamTrack) {
+    this.#audio?.stop();
+    this.#audio = track;
+    track.addEventListener("ended", () => {
+      if (this.#audio === track) {
+        this.removeSystemAudio();
+      }
+    });
+    replaceTracks(this.#viewers.values(), this.#outgoing());
+    this.#update({
+      audio: "system",
+      error: undefined,
+      warnings: [],
+    });
+  }
+
+  async #addSystemAudio() {
+    if (this.#addingAudio || this.#state.phase !== "sharing") {
+      return;
+    }
+
     const roomId = this.#signaling.getSnapshot().room?.id;
     const generation = this.#generation;
+    this.#addingAudio = true;
+    this.#update({ audioPending: true, error: undefined });
 
     try {
-      const track = await captureAudioInput(deviceId);
+      const track = await captureSystemAudio();
 
       // Audio only rides along the share it was asked for.
       if (!this.#hosting(roomId) || generation !== this.#generation) {
@@ -205,20 +222,16 @@ export class HostBroadcast {
         return;
       }
 
-      this.#audio?.stop();
-      this.#audio = track;
-      replaceTracks(this.#viewers.values(), this.#outgoing());
-      this.#update({
-        audio: "input",
-        error: undefined,
-        inputId: track.getSettings().deviceId,
-        inputs: await audioInputs(),
-        warnings: ["call-echo"],
-      });
+      this.#attachSystemAudio(track);
     } catch (error) {
-      this.#update({
-        error: error instanceof CaptureError ? error.message : UNEXPECTED,
-      });
+      if (this.#hosting(roomId) && generation === this.#generation) {
+        this.#update({
+          error: error instanceof CaptureError ? error.message : UNEXPECTED,
+        });
+      }
+    } finally {
+      this.#addingAudio = false;
+      this.#update({ audioPending: false });
     }
   }
 
@@ -236,7 +249,7 @@ export class HostBroadcast {
     this.#generation += 1;
     const [video] = stream.getVideoTracks();
     const [audio] = stream.getAudioTracks();
-    const keepInput = audio === undefined && this.#state.audio === "input";
+    const keepSystem = audio === undefined && this.#state.audio === "system";
 
     this.#video?.stop();
     this.#video = video;
@@ -247,7 +260,7 @@ export class HostBroadcast {
       }
     });
 
-    if (!keepInput) {
+    if (!keepSystem) {
       this.#audio?.stop();
       this.#audio = audio;
     }
@@ -255,9 +268,9 @@ export class HostBroadcast {
     replaceTracks(this.#viewers.values(), this.#outgoing());
     this.#signaling.setStreamState("sharing");
     this.#update({
-      audio: audioOf(keepInput, audio),
+      audio: audioOf(keepSystem, audio),
       phase: "sharing",
-      warnings: keepInput ? ["call-echo"] : captureWarnings(stream),
+      warnings: keepSystem ? [] : captureWarnings(stream),
     });
     this.#tune();
   }
@@ -285,13 +298,13 @@ export class HostBroadcast {
 
   // Viewers drop their connection whenever the host drops, so every link starts over.
   #rejoined(viewerIds: string[]) {
-    for (const peerId of this.#viewers.keys()) {
-      this.#close(peerId);
-    }
+    closeViewers(this.#viewers);
 
     for (const peerId of viewerIds) {
       this.#open(peerId);
     }
+
+    this.#refreshPeers();
   }
 
   #followRoom() {
@@ -304,7 +317,7 @@ export class HostBroadcast {
 
     if (role !== "host" && active) {
       this.#release();
-      this.#rejoined([]);
+      closeViewers(this.#viewers);
       this.#update({
         ...initialBroadcast,
         mode: this.#state.mode,
@@ -318,17 +331,15 @@ export class HostBroadcast {
       return;
     }
 
-    const link = new PeerLink({
-      onChange: () => {
-        this.#refreshPeers();
-      },
-      polite: false,
-      send: (data) => {
-        this.#signaling.signal(peerId, data);
-      },
-    });
-
-    this.#viewers.set(peerId, addSenders(link, this.#outgoing()));
+    this.#viewers.set(
+      peerId,
+      openViewer(this.#signaling, peerId, {
+        onChange: () => {
+          this.#refreshPeers();
+        },
+        outgoing: this.#outgoing(),
+      })
+    );
     this.#refreshPeers();
   }
 
@@ -347,14 +358,7 @@ export class HostBroadcast {
   }
 
   #refreshPeers() {
-    const peers = Object.fromEntries(
-      Array.from(this.#viewers, ([peerId, viewer]) => [
-        peerId,
-        viewer.link.state,
-      ])
-    );
-
-    this.#update({ peers });
+    this.#update({ peers: peerStates(this.#viewers) });
   }
 
   #update(patch: Partial<BroadcastState>) {

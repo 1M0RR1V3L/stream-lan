@@ -1,10 +1,40 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { CAPTURE_ERRORS, localhostUrl, mediaFailure } from "./capture.ts";
+import {
+  AUDIO_ERRORS,
+  CAPTURE_ERRORS,
+  VIRTUAL_AUDIO_LABEL,
+  audioOf,
+  captureSystemAudioWith,
+  captureWarnings,
+  findSystemAudioDevice,
+  isSystemAudioLabel,
+  localhostUrl,
+  mediaFailure,
+  needsAudioLabelProbe,
+} from "./capture.ts";
+import type {
+  AudioDeviceEntry,
+  SystemAudioDevices,
+  SystemAudioTrack,
+} from "./capture.ts";
 import { encodingFor, h264First, videoConstraints } from "./tuning.ts";
 
 function codec(mimeType: string, sdpFmtpLine?: string): RTCRtpCodec {
   return { clockRate: 90_000, mimeType, sdpFmtpLine };
+}
+
+function fakeTrack(label: string) {
+  const stop = vi.fn();
+
+  return { label, stop };
+}
+
+function fakeStream(tracks: SystemAudioTrack[]) {
+  return {
+    getAudioTracks: () => tracks,
+    getTracks: () => tracks,
+  };
 }
 
 describe(h264First, () => {
@@ -87,10 +117,18 @@ describe(mediaFailure, () => {
     );
   });
 
-  it("still says something when the rejection is not an Error", () => {
+  it("still says something when the rejection is not an Error or has an empty message", () => {
     expect(mediaFailure(undefined, CAPTURE_ERRORS).message).toBe(
       "Could not start the capture."
     );
+    expect(
+      mediaFailure(new DOMException("", "OverconstrainedError"), CAPTURE_ERRORS)
+        .message
+    ).toBe("Could not start the capture.");
+    expect(
+      mediaFailure(new DOMException("", "OverconstrainedError"), AUDIO_ERRORS)
+        .message
+    ).toMatch(/stream-lan/u);
   });
 });
 
@@ -105,5 +143,131 @@ describe(localhostUrl, () => {
     expect(localhostUrl("http://stream.lan/r/W3P2-XQCE")).toBe(
       "http://localhost/r/W3P2-XQCE"
     );
+  });
+});
+
+describe("virtual system audio device matching", () => {
+  it("matches only the stream-lan virtual device and ignores default or physical mics", () => {
+    const devices: AudioDeviceEntry[] = [
+      {
+        deviceId: "default",
+        kind: "audioinput",
+        label: "Default - stream-lan",
+      },
+      {
+        deviceId: "mic-1",
+        kind: "audioinput",
+        label: "HyperX Cloud III Mono",
+      },
+      {
+        deviceId: "virt-1",
+        kind: "audioinput",
+        label: VIRTUAL_AUDIO_LABEL,
+      },
+    ];
+
+    expect(findSystemAudioDevice(devices)?.deviceId).toBe("virt-1");
+    expect(isSystemAudioLabel("stream-lan")).toBe(true);
+    expect(isSystemAudioLabel("stream-lan (Virtual)")).toBe(true);
+    expect(isSystemAudioLabel("HyperX Cloud III")).toBe(false);
+    expect(needsAudioLabelProbe(devices)).toBe(false);
+    expect(
+      needsAudioLabelProbe([{ deviceId: "", kind: "audioinput", label: "" }])
+    ).toBe(true);
+  });
+});
+
+describe(captureSystemAudioWith, () => {
+  it("never falls back to a physical microphone when stream-lan is absent", async () => {
+    const probeTrack = fakeTrack("HyperX Cloud III");
+
+    const enumerateDevices = vi
+      .fn<() => Promise<AudioDeviceEntry[]>>()
+      .mockResolvedValueOnce([{ deviceId: "", kind: "audioinput", label: "" }])
+      .mockResolvedValueOnce([
+        { deviceId: "default", kind: "audioinput", label: "HyperX Cloud III" },
+        { deviceId: "mic-1", kind: "audioinput", label: "HyperX Cloud III" },
+      ]);
+
+    const getUserMedia = vi
+      .fn<SystemAudioDevices<SystemAudioTrack>["getUserMedia"]>()
+      .mockResolvedValueOnce(fakeStream([probeTrack]));
+
+    await expect(
+      captureSystemAudioWith({ enumerateDevices, getUserMedia })
+    ).rejects.toThrow(/stream-lan/u);
+    expect(probeTrack.stop).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips probing and opens stream-lan directly by exact deviceId when labeled", async () => {
+    const systemTrack = fakeTrack(VIRTUAL_AUDIO_LABEL);
+
+    const enumerateDevices = vi
+      .fn<() => Promise<AudioDeviceEntry[]>>()
+      .mockResolvedValueOnce([
+        { deviceId: "mic-1", kind: "audioinput", label: "HyperX Cloud III" },
+        { deviceId: "virt-42", kind: "audioinput", label: VIRTUAL_AUDIO_LABEL },
+      ]);
+
+    const getUserMedia = vi
+      .fn<SystemAudioDevices<SystemAudioTrack>["getUserMedia"]>()
+      .mockResolvedValueOnce(fakeStream([systemTrack]));
+
+    const track = await captureSystemAudioWith({
+      enumerateDevices,
+      getUserMedia,
+    });
+
+    expect(track).toBe(systemTrack);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(getUserMedia).toHaveBeenCalledWith({
+      audio: {
+        autoGainControl: false,
+        deviceId: { exact: "virt-42" },
+        echoCancellation: false,
+        noiseSuppression: false,
+      },
+    });
+  });
+
+  it("does not probe at all when labels are already visible and stream-lan is missing", async () => {
+    const enumerateDevices = vi
+      .fn<() => Promise<AudioDeviceEntry[]>>()
+      .mockResolvedValueOnce([
+        { deviceId: "mic-1", kind: "audioinput", label: "HyperX Cloud III" },
+      ]);
+
+    const getUserMedia =
+      vi.fn<SystemAudioDevices<SystemAudioTrack>["getUserMedia"]>();
+
+    await expect(
+      captureSystemAudioWith({ enumerateDevices, getUserMedia })
+    ).rejects.toThrow(/stream-lan/u);
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+});
+
+describe("audioOf and captureWarnings", () => {
+  it("reports call-echo only for non-tab browser capture audio, never for virtual system audio", () => {
+    expect(audioOf(true, undefined)).toBe("system");
+    expect(audioOf(false, undefined)).toBe("none");
+
+    const monitorWithAudio = {
+      getAudioTracks: () => [fakeTrack("System Audio")],
+      getVideoTracks: () => [
+        { getSettings: () => ({ displaySurface: "monitor" }) },
+      ],
+    };
+
+    const browserWithAudio = {
+      getAudioTracks: () => [fakeTrack("Tab audio")],
+      getVideoTracks: () => [
+        { getSettings: () => ({ displaySurface: "browser" }) },
+      ],
+    };
+
+    expect(captureWarnings(monitorWithAudio)).toStrictEqual(["call-echo"]);
+    expect(captureWarnings(browserWithAudio)).toStrictEqual([]);
   });
 });

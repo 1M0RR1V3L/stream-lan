@@ -16,9 +16,9 @@ const MODES: [ShareMode, string, string][] = [
 
 const WARNINGS: Record<CaptureWarning, string> = {
   "call-echo":
-    "In a call with your viewers (Discord or similar)? They will hear it twice: once from the call and once from your stream. Share a tab instead of the whole screen, or mute the call for this stream.",
+    "In a call with your viewers (Discord or similar)? Browser whole-screen audio captures everything you hear, so they will hear the call twice. Share a tab instead, or use the Linux virtual system-audio device which excludes call apps.",
   "window-without-audio":
-    "Sharing a single window does not capture its audio. Share a tab or the entire screen, or add an audio source below.",
+    "Sharing a single window does not capture its audio. Share a tab or the entire screen, or add system audio below.",
 };
 
 // Compared with the viewer's stats, this tells a small capture from an encoder that backed off.

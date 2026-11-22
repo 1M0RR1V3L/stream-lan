@@ -7,6 +7,10 @@ import { RoomService } from "./rooms/application/room-service.ts";
 import { InMemorySessionRepository } from "./sessions/adapters/in-memory-session-repository.ts";
 import { SessionService } from "./sessions/application/session-service.ts";
 import { SignalRelay } from "./signaling/application/signal-relay.ts";
+import { createNoopSystemAudio } from "./system-audio/adapters/noop-system-audio.ts";
+import { createPipeWireCliBackend } from "./system-audio/adapters/pipewire-cli-backend.ts";
+import { SystemAudioService } from "./system-audio/application/system-audio-service.ts";
+import type { SystemAudioCapture } from "./system-audio/ports.ts";
 import { Gateway } from "./transport/ws/gateway.ts";
 import { HEARTBEAT_MS, keepAlive } from "./transport/ws/heartbeat.ts";
 import { SocketDirectory } from "./transport/ws/socket-directory.ts";
@@ -16,6 +20,13 @@ export interface AppOptions {
   hostGraceMs?: number;
   heartbeatMs?: number;
   logger?: boolean;
+  systemAudio?: SystemAudioCapture;
+}
+
+function createDefaultSystemAudio(): SystemAudioCapture {
+  return process.platform === "linux"
+    ? new SystemAudioService(createPipeWireCliBackend())
+    : createNoopSystemAudio();
 }
 
 /** Composition root: the only place that knows every adapter. */
@@ -46,6 +57,15 @@ export async function buildApp(options: AppOptions) {
   const app = Fastify({ logger: options.logger ?? false });
   const gateway = createGateway(options);
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_MS;
+  const systemAudio = options.systemAudio ?? createDefaultSystemAudio();
+
+  app.addHook("onListen", async () => {
+    await systemAudio.start();
+  });
+
+  app.addHook("onClose", async () => {
+    await systemAudio.stop();
+  });
 
   await app.register(websocket, {
     options: { maxPayload: MAX_MESSAGE_BYTES },

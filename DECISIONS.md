@@ -32,7 +32,7 @@ Critério: um grupo de amigos consegue fazer uma sessão inteira (criar, entrar,
 | Perfil | Apelido + cor no primeiro acesso, editável depois |
 | Sala | Criar (Private por padrão, Public opt-in, senha opcional); copiar link e código; entrar por link, por código ou pelo lobby (só salas Public); botão "Leave room"; estados "wrong password", "room full", "waiting for host", "host stopped sharing", "host reconnecting" e "room closed" |
 | Host | Escolher tela, janela ou aba a 60 FPS, com mensagem clara se o seletor for cancelado ou a permissão negada; modo "Game"/"Text" (`contentHint`); qualidade com a escada do YouTube (resolução 144p, 240p, 360p, 480p, 720p, 1080p ou Source, que cobre telas maiores; 15, 30 ou 60 FPS), trocável ao vivo sem abrir o seletor de novo; trocar a fonte sem derrubar os viewers (`replaceTrack`); parar e encerrar a sala; ver quem está assistindo; remover um viewer |
-| Áudio do host | Avisos da seção 7; quando a captura vier sem áudio, botão "Add audio source" (`getUserMedia` com o dispositivo escolhido); no Linux, áudio do sistema sem passo manual no terminal (issue #13) |
+| Áudio do host | Avisos da seção 7; sem captura ou seletor de microfone físico; quando a captura vier sem áudio, botão para ligar/desligar a fonte virtual de áudio do sistema (`stream-lan`), que no Linux/PipeWire roteia os streams de reprodução do desktop excluindo Discord e apps de voz (issues #13 e #18) |
 | Viewer | Player com "Click to unmute" (autoplay começa mudo), volume, tela cheia e Picture-in-Picture; overlay de stats (seção 8) com atalho para abrir e fechar |
 | Conexão | Reconexão automática do WebSocket, `restartIce()` e janela de 60 s para o host voltar. Depois de recarregar a página, o host reassume a sala sozinho (`resume-host` com o `hostToken` do `sessionStorage`). Se fechar a aba ou abrir o link em outra, o `join-room` com o mesmo `clientId` do host também devolve a sala dentro dos 60 s. Depois disso, a sala fecha |
 | Infra | Sinalização e Caddy na máquina do host, sem STUN (seção 9); limite de viewers configurável |
@@ -147,11 +147,13 @@ Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz toc
 
 - **Não coberto:** a rota com flag foi testada via XWayland (`--ozone-platform=x11`). No Wayland nativo a tela é escolhida no seletor do portal, o que ainda falta testar.
 - **Risco da flag:** a issue 515427046 do Chromium descreve um double-free no serviço de áudio do Linux, que roda fora do sandbox, alcançável pelo `getDisplayMedia` com o loopback ligado.
-- **Para o host Linux, a UI deve oferecer:** áudio de aba (padrão) ou o microfone virtual.
+- **Regra de zero microfone físico (issue #18):** o `stream-lan` compartilha apenas tela e áudio do conteúdo, nunca o microfone físico do host (os participantes conversam em call externa). A UI não expõe seletor de microfones, e o `getUserMedia` só aceita o dispositivo virtual gerenciado `stream-lan` — se ele não existir após a checagem de permissão, qualquer track de sondagem é encerrada imediatamente sem ser transmitida.
+- **Fonte virtual Linux sem áudio de call (issues #13 e #18):** em vez de remapear `<sink>.monitor` manualmente no terminal (que misturava o Discord), `apps/server` cria e gerencia automaticamente a fonte virtual `stream-lan` no PipeWire (sem torná-la microfone padrão do sistema) e conecta nela apenas os streams `Stream/Output/Audio` ativos, excluindo aplicativos de voz (Discord, Vesktop, WebCord, ArmCord, TeamSpeak, Mumble) e nós virtuais/próprios.
+- **Para o host Linux, a UI deve oferecer:** áudio de aba (padrão) ou a fonte virtual gerenciada `stream-lan` (com opção de remover o áudio sem parar o compartilhamento de tela).
 
 **Avisos obrigatórios na UI do host:**
 - compartilhar uma **janela** específica normalmente não captura áudio;
-- se o host estiver em call (Discord etc.), os viewers vão ouvir a call duas vezes.
+- quando a captura de tela inteira do próprio navegador incluir todo o áudio do sistema (`systemAudio`), avisar que participantes em call (Discord etc.) ouvirão a call duas vezes — esse aviso não se aplica ao áudio de aba nem à fonte virtual `stream-lan`, que já exclui apps de voz.
 
 ---
 
