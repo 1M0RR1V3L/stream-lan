@@ -7,8 +7,8 @@ dist/
 build/
 *.tsbuildinfo
 
-# Rust / Tauri (Fase 3)
-target/
+# Host nativo (C++, CMake): build/ já cobre a saída; presets pessoais ficam locais
+CMakeUserPresets.json
 
 # Ambiente e segredos
 .env

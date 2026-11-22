@@ -10,6 +10,8 @@
 **/*.md
 .github
 compose.yaml
-Caddyfile
+web/Caddyfile
+# The native host has its own toolchain and never ships in these images.
+native
 .editorconfig
 .gitattributes

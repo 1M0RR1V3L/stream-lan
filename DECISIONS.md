@@ -2,7 +2,7 @@
 
 Registro consolidado das decisões técnicas e de produto. Este arquivo **substitui** os documentos de `docs/` (planejamento original e análise técnica). Onde os dois divergiam, prevaleceu a análise. Ele foi escrito para se sustentar sozinho, inclusive depois que `docs/` for removida.
 
-**Atualizado em:** 2026-11-19
+**Atualizado em:** 2026-11-20
 **Status:** MVP em construção (`feat/mvp-scaffold`)
 
 ---
@@ -17,10 +17,10 @@ Compartilhar tela e áudio do sistema com baixa latência entre amigos na mesma 
 
 | Fase | Conteúdo |
 | :--- | :--- |
-| **0. Spike** (1–2 dias) | WebSocket mínimo + uma página de host e uma de viewer. Valida os riscos da seção 11 antes de investir no resto. O código pode virar a base do `apps/server`. |
+| **0. Spike** (1–2 dias) | WebSocket mínimo + uma página de host e uma de viewer. Valida os riscos da seção 11 antes de investir no resto. O código pode virar a base do `web/apps/server`. |
 | **1. MVP web** | Tudo da lista abaixo funcionando de ponta a ponta, sem tela ou botão pela metade. Servidor e Caddy rodam na máquina do host. |
 | **2. Servidor dedicado** | Docker + HTTPS real (DNS-01 no Caddy), para qualquer máquina poder transmitir. Lobby central, controle manual de bitrate e qualidade escolhida por viewer. SFU se o mesh não aguentar 6+ viewers. |
-| **3. Host nativo** | **Só se as medições da Fase 1 mostrarem que o navegador não basta.** Desenho: host em Rust (Windows Graphics Capture + encode por GPU + WebRTC em Rust, via `str0m` ou `webrtc-rs`), viewers continuam no navegador. |
+| **3. Host nativo** | Host em **C++** (`native/`), no Windows e no Linux desde o início: captura de tela e áudio, encode por GPU e WebRTC nativo. Os viewers continuam no navegador e a sinalização é a mesma da versão web. Detalhes na seção 13. |
 
 
 ### Escopo do MVP (Fase 1)
@@ -45,16 +45,16 @@ Critério: um grupo de amigos consegue fazer uma sessão inteira (criar, entrar,
 
 | Item | Decisão |
 | :--- | :--- |
-| Linguagem | TypeScript em tudo |
-| Versões de ferramentas | **mise** (`mise.toml`), local, sem nada instalado globalmente: Node **24.22.3 LTS**, pnpm **12.21.0** e Caddy **2.11.9**. Repetidas em `packageManager` e `engines` no `package.json` raiz, e precisam ser atualizadas nos dois lugares juntos. Vite+ **1.5.0** fica só no `package.json` (`vite-plus` no catálogo) e roda com `pnpm exec vp`, para existir uma única cópia do Vitest |
-| Monorepo | pnpm workspaces: `packages/shared`, `packages/ui` (shadcn sobre Base UI, do template), `apps/server`, `apps/web`. Base: template `meiazero/saas-ts-boilerplate`, sem Workers, D1 e Better Auth |
+| Linguagem | TypeScript na versão web (`web/`); C++20 no host nativo (`native/`, seção 13) |
+| Versões de ferramentas | **mise** (`mise.toml`), local, sem nada instalado globalmente: Node **24.22.3 LTS**, pnpm **12.21.0**, Caddy **2.11.9**, e CMake **4.4.5** e Ninja **1.13.2** para o host nativo. Repetidas em `packageManager` e `engines` no `package.json` raiz, e precisam ser atualizadas nos dois lugares juntos. Vite+ **1.5.0** fica só no `package.json` (`vite-plus` no catálogo) e roda com `pnpm exec vp`, para existir uma única cópia do Vitest |
+| Monorepo | Dois projetos lado a lado: `web/` e `native/`. Em `web/`, pnpm workspaces: `web/packages/shared`, `web/packages/ui` (shadcn sobre Base UI, do template), `web/apps/server`, `web/apps/web`. O tooling do workspace (`package.json`, lockfile, `vite.config.ts`, hooks, Dockerfile) fica na raiz, para os comandos e os hooks continuarem rodando de lá. Base: template `meiazero/saas-ts-boilerplate`, sem Workers, D1 e Better Auth |
 | Servidor | Fastify + `@fastify/websocket` (só sinalização). Escuta só em `127.0.0.1:3001`, atrás do Caddy |
 | Arquitetura do servidor | Hexagonal, por domínio: `sessions`, `rooms` e `signaling`, cada um com `domain/`, `application/`, `ports.ts` e `adapters/`. O WebSocket é o adapter `transport/ws`, e `app.ts` é o único lugar que conhece todos os adapters |
 | Build do servidor | Dev roda `src/` com `tsx watch` (hot reload). `vp pack` (tsdown) gera um ESM único em `dist/`, com `@stream-lan/shared` embutido |
-| Edge | **Caddy** (`Caddyfile` na raiz): serve o build da SPA (`try_files` para `index.html`), proxy de `/ws` para o Fastify, compressão zstd/gzip, `/assets/*` com cache imutável e `index.html` com `no-cache` |
+| Edge | **Caddy** (`web/Caddyfile`, rodado da raiz com `caddy run --config web/Caddyfile`): serve o build da SPA (`try_files` para `index.html`), proxy de `/ws` para o Fastify, compressão zstd/gzip, `/assets/*` com cache imutável e `index.html` com `no-cache` |
 | Frontend | React + Vite + Tailwind CSS |
 | Rotas | **TanStack Router** (`@tanstack/react-router` + `@tanstack/router-plugin` no Vite, rotas por arquivo). Build como SPA |
-| Contratos | **Valibot**, mensagens como union discriminada por `type` (`v.variant`), em `packages/shared` |
+| Contratos | **Valibot**, mensagens como union discriminada por `type` (`v.variant`), em `web/packages/shared` |
 | Lint / formatação | **Vite+** (`vite-plus`): `vp lint` e `vp fmt`, como no t3code |
 | Testes | Vitest via `vp test` (`shared`, `server` e as partes puras de `web`). A negociação WebRTC é testada manualmente e por um E2E em Chrome headless com captura falsa |
 | Scripts | No `package.json`, via `vp run` (`dev`, `build`, `check`, `test`). O mise cuida só das versões, sem `[tasks]` |
@@ -218,7 +218,7 @@ Testado em 2026-11-19: Chrome 158, Wayland (COSMIC), PipeWire. Tom de 440 Hz toc
 4. **6 viewers simultâneos:** FPS, CPU e se o encode é por hardware (`encoderImplementation`). Dá para simular com abas em 2 ou 3 máquinas.
 5. **Relay do ZeroTier:** confirmar conexão direta (UDP 9993 liberada). Se cair no relay, o RTT sobe e a banda é limitada.
 
-O resultado do item 4 decide se o SFU entra antes do previsto. Os itens 2 e 4 juntos decidem se a Fase 3 vale o esforço.
+O resultado do item 4 decide se o SFU entra antes do previsto. Os itens 2 e 4 juntos servem de linha de base para medir o ganho do host nativo (Fase 3).
 
 ---
 
@@ -229,3 +229,33 @@ O resultado do item 4 decide se o SFU entra antes do previsto. Os itens 2 e 4 ju
 - Vários hosts na mesma sala, gravação local (`MediaRecorder`).
 - Controle remoto (teclado e mouse), que exige host nativo.
 - Descoberta automática de salas via mDNS/broadcast, que provavelmente será cortada, já que o lobby cobre isso.
+
+---
+
+## 13. Host nativo (Fase 3)
+
+Decidido em 2026-11-20. Substitui o desenho anterior em Rust (`str0m`/`webrtc-rs`).
+
+| Item | Decisão |
+| :--- | :--- |
+| Linguagem | **C++20** |
+| Plataformas | **Windows e Linux** desde o primeiro commit. O CI compila os dois a cada PR |
+| Build | **CMake** com `CMakePresets.json` (`windows`: Visual Studio, `linux`: Ninja Multi-Config). Warnings quebram o build (`/W4 /WX`, `-Wall -Wextra -Werror`), como na versão web |
+| Compilador | Fora do mise: MSVC (Visual Studio 2022 ou mais novo) no Windows, GCC 13+ ou Clang 17+ no Linux |
+| Estrutura | `native/src/platform/platform.hpp` é a única fronteira com o SO. Cada sistema compila sua própria implementação (`platform/windows/`, `platform/linux/`), e nenhum `#ifdef` de plataforma vaza para o resto do código |
+| Viewers | Continuam no navegador, sem mudança. O host nativo é só mais um cliente da mesma sinalização (seção 4) |
+
+### Referência: Sunshine
+
+- O [Sunshine](https://github.com/LizardByte/Sunshine) resolve em C++ exatamente a parte difícil: captura e encode por GPU no Windows e no Linux.
+- **Licença GPL-3.0.** Ele serve de referência de arquitetura e de uso das APIs. Copiar código dele obriga o host nativo inteiro a ser GPL-3.0. Isso precisa ser decidido antes do primeiro trecho copiado.
+- **Ele não usa WebRTC.** O Sunshine fala o protocolo do Moonlight, então a parte de WebRTC (ICE, DTLS, SRTP, empacotamento RTP) não vem dele.
+
+### Em aberto
+
+- **Biblioteca WebRTC.** Candidata: libdatachannel (C++, MPL-2.0). Ela empacota H.264 em RTP e traz um cliente WebSocket, o que cobre também a sinalização. A alternativa é a libwebrtc do Google, mais completa e bem mais pesada de compilar.
+- **Captura por SO.** Windows: DXGI Desktop Duplication ou Windows Graphics Capture. Linux: portal XDG + PipeWire no Wayland, X11 como fallback.
+- **Áudio do sistema.** Windows: loopback do WASAPI. Linux: monitor do PipeWire. Isso resolve no host nativo o problema de áudio do Linux da seção 7.
+- **Encode.** NVENC, AMF, Quick Sync e VA-API, direto ou via FFmpeg.
+- **Dependências C++.** vcpkg (manifest) ou `FetchContent` do CMake.
+- **Contrato da sinalização em C++.** Hoje ele é Valibot, em `web/packages/shared`. O host nativo precisa de um espelho dele, e as duas cópias não podem divergir: gerar um JSON Schema a partir do Valibot, ou manter uma suíte de mensagens de exemplo que os dois lados validam.
