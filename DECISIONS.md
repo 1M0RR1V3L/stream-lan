@@ -243,7 +243,11 @@ Decidido em 2026-11-20. Substitui o desenho anterior em Rust (`str0m`/`webrtc-rs
 | Build | **CMake** com `CMakePresets.json` (`windows`: Visual Studio, `linux`: Ninja Multi-Config). Warnings quebram o build (`/W4 /WX`, `-Wall -Wextra -Werror`), como na versão web |
 | Compilador | Fora do mise: MSVC (Visual Studio 2022 ou mais novo) no Windows, GCC 13+ ou Clang 17+ no Linux |
 | Estrutura | `native/src/platform/platform.hpp` é a única fronteira com o SO. Cada sistema compila sua própria implementação (`platform/windows/`, `platform/linux/`), e nenhum `#ifdef` de plataforma vaza para o resto do código |
-| Viewers | Continuam no navegador, sem mudança. O host nativo é só mais um cliente da mesma sinalização (seção 4) |
+| Viewers | O navegador continua sendo o viewer padrão, sem mudança. Depois vem um viewer nativo leve em C++ (`stream-lan-viewer`), que divide com o host o mesmo código de sinalização e WebRTC |
+| WebRTC | **libdatachannel** (MPL-2.0): ICE, DTLS, SRTP, empacotamento RTP de H.264/H.265/AV1 e Opus, e cliente e servidor WebSocket |
+| Dependências C++ | `FetchContent` do CMake, fixadas por commit ou hash. OpenSSL vem do sistema (`libssl-dev` no Linux, o OpenSSL da imagem no Windows) |
+| Encode | **FFmpeg** (LGPL) para todos os encoders por hardware. No Linux vem da distro, porque o build precisa casar com a libva e o driver da GPU instalados. No Windows vem do build LGPL compartilhado da BtbN, fixado por hash. H.264 Constrained Baseline, o único perfil que todo navegador decodifica (RFC 7742), sem B-frames |
+| Só C++ | Python e Go foram descartados como camada entre o C++ e a rede. Python não ganha latência (a mídia fica no C++), e o WebRTC dele (aiortc) só tem encode H.264 por hardware no Raspberry Pi. Go obrigaria a uma interface C e, no Windows, a uma DLL, porque o cgo não aceita MSVC (golang/go#20982) |
 
 ### Referência: Sunshine
 
@@ -251,11 +255,34 @@ Decidido em 2026-11-20. Substitui o desenho anterior em Rust (`str0m`/`webrtc-rs
 - **Licença GPL-3.0.** Ele serve de referência de arquitetura e de uso das APIs. Copiar código dele obriga o host nativo inteiro a ser GPL-3.0. Isso precisa ser decidido antes do primeiro trecho copiado.
 - **Ele não usa WebRTC.** O Sunshine fala o protocolo do Moonlight, então a parte de WebRTC (ICE, DTLS, SRTP, empacotamento RTP) não vem dele.
 
+### Camadas
+
+Cada camada roda de ponta a ponta antes da próxima começar.
+
+1. **Feito:** o host entra numa sala do servidor Fastify atual e transmite os samples pré-codificados da libdatachannel (H.264 + Opus) para o viewer no navegador. Valida a sinalização, o WebRTC e o empacotamento, ainda sem captura.
+2. **Feito no Linux, escrito no Windows:** captura de tela e áudio do sistema, encode H.264 por hardware via FFmpeg, com keyframe no PLI do viewer e a cada viewer novo.
+   - Linux: portal XDG + PipeWire (ou KMS com `--source direct`), áudio do monitor do PipeWire em Opus. O seletor do portal aparece a cada execução e aceita um monitor ou uma janela. O portal entrega memória compartilhada, convertida para NV12 pelo swscale: o COSMIC aceita DMA-BUF LINEAR e depois não consegue alocar, e falta a negociação de modificadores com `DONT_FIXATE`. No KMS e no `--source test-gpu`, o DMA-BUF vira superfície VA, o processador de vídeo da GPU converte para NV12 e o `h264_vaapi` codifica, sem cópia pela CPU.
+   - Windows: DXGI Desktop Duplication, loopback do WASAPI e conversão no `ID3D11VideoProcessor` para a textura que o NVENC ou o AMF leem. Quick Sync e Media Foundation recebem NV12 da memória. Ainda não compilado: falta uma máquina Windows. O ponteiro do mouse não aparece, porque o Desktop Duplication o entrega à parte.
+3. Viewer nativo recebendo H.264: jitter buffer curto, pedido de NACK, decode por hardware (D3D11VA, VA-API) e sincronia de áudio e vídeo.
+4. **MVP feito:** sinalização e SPA embutidas no host, sem Node e sem Caddy. O civetweb (MIT) serve a SPA, compilada dentro do binário, e o `/ws` na mesma porta (3000 por padrão). Uma sala só, pública e sem senha. O navegador não pode criar sala nem expulsar ninguém. `--server` continua ligando o host a um servidor Fastify separado.
+   - Painel de controle local em `/control?token=...` (restrito a loopback com token aleatório por execução) para trocar a fonte ou pausar/retomar a transmissão sem reiniciar o host.
+5. H.265/AV1 só para o viewer nativo. Cada codec diferente na sala custa um encode a mais no host.
+
+### Otimizações da captura e do encode
+
+Comparadas com o Sunshine, em 2026-11-20.
+
+| Item | Como ficou |
+| :--- | :--- |
+| Quadro sem mudança | A captura marca o quadro sem dano (metadado de dano do PipeWire, `LastPresentTime` do DXGI) e o host não codifica. Se um viewer pede keyframe com a tela parada, o host recodifica o último quadro |
+| SEI | Desligado no VA-API (`sei=0`): nenhum navegador lê |
+| Prioridade | As threads de captura e áudio pedem nice -10 ao rtkit no Linux, e MMCSS "Capture" no Windows |
+| Fatias | `--slices N` divide o quadro para o encoder paralelizar |
+| DSCP | A libdatachannel já marca o áudio como EF e o vídeo como AF42 |
+
 ### Em aberto
 
-- **Biblioteca WebRTC.** Candidata: libdatachannel (C++, MPL-2.0). Ela empacota H.264 em RTP e traz um cliente WebSocket, o que cobre também a sinalização. A alternativa é a libwebrtc do Google, mais completa e bem mais pesada de compilar.
-- **Captura por SO.** Windows: DXGI Desktop Duplication ou Windows Graphics Capture. Linux: portal XDG + PipeWire no Wayland, X11 como fallback.
-- **Áudio do sistema.** Windows: loopback do WASAPI. Linux: monitor do PipeWire. Isso resolve no host nativo o problema de áudio do Linux da seção 7.
-- **Encode.** NVENC, AMF, Quick Sync e VA-API, direto ou via FFmpeg.
-- **Dependências C++.** vcpkg (manifest) ou `FetchContent` do CMake.
-- **Contrato da sinalização em C++.** Hoje ele é Valibot, em `web/packages/shared`. O host nativo precisa de um espelho dele, e as duas cópias não podem divergir: gerar um JSON Schema a partir do Valibot, ou manter uma suíte de mensagens de exemplo que os dois lados validam.
+- **X11.** O Linux só captura no Wayland (portal) ou pelo KMS.
+- **Correção de erros.** A libdatachannel não traz FEC nem invalidação de referência, e o navegador só pede NACK e PLI. Uma perda custa uma retransmissão ou um keyframe.
+- **Adaptação de bitrate.** A libdatachannel traz `rembhandler`, mas não traz estimativa de banda por TWCC. Sem ela, a qualidade não se ajusta quando a rede oscila.
+- **Contrato da sinalização em C++.** Hoje ele é Valibot, em `web/packages/shared`, e o espelho em C++ fica em `native/src/signaling/messages.cpp`. As duas cópias não podem divergir: gerar um JSON Schema a partir do Valibot, ou manter uma suíte de mensagens de exemplo que os dois lados validam.

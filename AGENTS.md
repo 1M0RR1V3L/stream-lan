@@ -53,7 +53,7 @@ before proposing changes.
 - TypeScript stays erasable (`erasableSyntaxOnly`): the server runs from `src/` with
   `tsx watch` in dev.
 - Comments say why, never what. Artifacts are American English: code, comments, commits,
-  and UI strings. `DECISIONS.md` and `README.md` stay in Portuguese.
+  and UI strings. `DECISIONS.md` and the root `README.md` stay in Portuguese.
 - In `native/`, only `src/platform/<os>/` may touch OS APIs, behind
   `src/platform/platform.hpp`; no platform `#ifdef` elsewhere. Warnings fail the build.
   Format with `native/.clang-format`. Sunshine is GPL-3.0: read it for design, never copy
@@ -71,8 +71,10 @@ Run everything through mise: `mise exec -- pnpm <script>`, also `git commit` and
 - The user runs `pnpm dev` and Caddy (`caddy run --config web/Caddyfile`). Never start
   them, a watcher, or the server yourself.
 - Native host, from `native/`: `mise exec -- cmake --preset windows` (or `linux`), then
-  `mise exec -- cmake --build --preset windows-debug` (or `linux-debug`). The C++
-  compiler is not managed by mise.
+  `mise exec -- cmake --build --preset windows-debug` (or `linux-debug`), then
+  `ctest --test-dir build/<preset> -C Debug --output-on-failure`. The C++ compiler is
+  not managed by mise. Keep code without network or OS calls in `stream-lan-core`, so the
+  tests cover it.
 
 ## Tests
 

@@ -63,6 +63,8 @@ Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
 | Documento | Conteúdo |
 | :--- | :--- |
 | [Decisões do Projeto](DECISIONS.md) | **Fonte de verdade.** Stack, arquitetura, salas, capacidade, infra, convenções e riscos do spike |
+| [Host nativo](native/README.md) | Pré-requisitos, build, execução e opções do `stream-lan-host` |
+| [Como contribuir](CONTRIBUTING.md) | Ambiente no Linux e no Windows, regras de código, commits e PRs |
 
 ## Estrutura
 
@@ -109,17 +111,4 @@ mise exec -- pnpm test
 
 ## Host nativo
 
-Fica em `native/` e, por enquanto, é só o esqueleto: compila nos dois sistemas e escolhe o backend do SO. Os espectadores continuam no navegador.
-
-Pré-requisitos fora do mise:
-
-- **Windows:** Visual Studio 2022 ou mais novo (basta o Build Tools) com a carga "Desenvolvimento para desktop com C++".
-- **Linux:** GCC 13+ ou Clang 17+ (`sudo apt install build-essential` no Ubuntu).
-
-```bash
-cd native
-mise exec -- cmake --preset windows                 # ou: --preset linux
-mise exec -- cmake --build --preset windows-debug   # ou: linux-debug
-```
-
-O executável sai em `native/build/<preset>/<Debug|Release>/stream-lan-host`.
+O host nativo em C++ (`native/`) captura a tela e o áudio do sistema e transmite para os espectadores no navegador. Build, opções e pré-requisitos: [native/README.md](native/README.md).

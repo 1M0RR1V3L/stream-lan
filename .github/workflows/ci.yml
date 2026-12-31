@@ -74,8 +74,16 @@ jobs:
         with:
           install_args: cmake ninja
 
+      # The distro's FFmpeg matches its libva and GPU drivers, so Linux builds against it.
+      - name: Install the Linux media libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libavcodec-dev libavutil-dev libswscale-dev libpipewire-0.3-dev libsystemd-dev libva-dev libdrm-dev
+
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
 
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}-release
+
+      - name: Test
+        run: ctest --test-dir build/${{ matrix.preset }} -C Release --output-on-failure
