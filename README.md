@@ -1,17 +1,32 @@
 # stream-lan
 
-Compartilhamento de tela e áudio do sistema P2P, com baixa latência, entre amigos na mesma rede local (LAN física ou ZeroTier).
+Compartilhamento de tela e áudio do sistema P2P, com baixa latência, entre amigos na mesma rede local (LAN física ou ZeroTier). Quem assiste não instala nada, só abre o link no navegador.
+
+> **Status:** a versão web funciona na LAN. Pelo ZeroTier, os espectadores ainda não conseguem entrar ([#7](https://github.com/1M0RR1V3L/stream-lan/issues/7)). O host nativo roda no Linux; o código para Windows ainda não foi testado.
+
+## O que já faz
+
+- **Salas** por link ou código de convite, privadas por padrão, com senha opcional e lobby para as públicas.
+- **Transmissão** de tela, janela ou aba, de 144p até a resolução original, em até 60 FPS. Dá para trocar a fonte e a qualidade sem derrubar quem assiste.
+- **Áudio do sistema**, sem nunca capturar o microfone físico. O suporte varia por navegador e sistema: [DECISIONS.md](DECISIONS.md#7-navegadores).
+- **Player** com volume, tela cheia, Picture-in-Picture e estatísticas da conexão.
+- **Reconexão** automática: se o host cair, a sala espera 60 s por ele.
+
+Cada sala aceita 6 espectadores por padrão e 8 no máximo (`MAX_VIEWERS`), porque o host envia um vídeo para cada um.
+
+## Como funciona
+
+O servidor só apresenta os navegadores uns aos outros; vídeo e áudio vão direto do host para cada espectador.
 
 - **Sinalização:** Node.js + Fastify + WebSocket (troca de SDP/ICE)
 - **Mídia:** WebRTC direto entre host e espectadores (UDP)
 - **Frontend:** React + Vite + Tailwind + TanStack Router (SPA)
 - **Edge:** Caddy (build estático + proxy de `/ws`)
-- **Monorepo:** dois projetos: `web/` (pnpm workspaces) e `native/` (host nativo em C++, CMake)
-- **Status:** Fase 1 em andamento. Sinalização, salas e mídia WebRTC (mesh, H.264, player, stats) prontas; falta o teste pelo ZeroTier.
+- **Host nativo:** C++20 + CMake, opcional, no lugar do navegador de quem transmite
 
 ## Instalação
 
-Node, pnpm, Caddy, CMake e Ninja vêm do `mise.toml`; nada é instalado globalmente. O compilador C++ do host nativo fica fora do mise (seção [Host nativo](#host-nativo)).
+Instale o [mise](https://mise.jdx.dev/getting-started.html) e clone o repositório. Node, pnpm, Caddy, CMake e Ninja vêm do `mise.toml`; nada é instalado globalmente. O compilador C++ do host nativo fica fora do mise (seção [Host nativo](#host-nativo)).
 
 ```bash
 mise install
@@ -29,6 +44,22 @@ mise exec -- caddy run --config web/Caddyfile         # SPA e /ws em :3000
 ```
 
 O host abre `http://localhost:3000`; os espectadores abrem `http://<IP_DO_HOST>:3000`. Por que não há HTTPS na Fase 1: [DECISIONS.md](DECISIONS.md#9-infraestrutura).
+
+## Docker (servidor Linux)
+
+Sobe a sinalização e o Caddy, com HTTP na porta 80 e HTTPS na 443:
+
+```bash
+docker compose up --build -d
+```
+
+Quem assiste abre `http://<IP_DO_SERVIDOR>`. Quem transmite de outra máquina abre `https://<IP_DO_SERVIDOR>`, porque o navegador só libera a captura de tela em página segura. O certificado é autoassinado, então o navegador mostra um aviso.
+
+O build grava os IPs da máquina no seletor de link de convite: se o IP mudar, rode o comando de novo.
+
+## Host nativo
+
+O host nativo em C++ (`native/`) captura a tela e o áudio do sistema, codifica na GPU e serve ele mesmo a página e a sinalização, sem Node nem Caddy rodando. Os espectadores continuam no navegador. Build, opções e pré-requisitos: [native/README.md](native/README.md).
 
 ## Firewall no Windows (só o host)
 
@@ -91,12 +122,11 @@ stream-lan/
 
 ## Próximos passos
 
-- [ ] **Fase 0 (spike):** validar ICE pelo ZeroTier, medir latência real, testar áudio do sistema
-- [ ] **Fase 1 (MVP web):** sessão completa de ponta a ponta: salas, transmissão com áudio, player, reconexão
-- [ ] **Fase 2:** Docker, HTTPS real, lobby central, presets de qualidade, avaliar SFU
-- [ ] **Fase 3:** host nativo em C++ (`native/`), no Windows e no Linux
+- [ ] **Versão web:** fazer a conexão funcionar pelo ZeroTier ([#7](https://github.com/1M0RR1V3L/stream-lan/issues/7)) e medir a latência real
+- [ ] **Servidor dedicado:** HTTPS com domínio real, qualidade escolhida por espectador, avaliar SFU
+- [ ] **Host nativo:** testar no Windows, viewer nativo
 
-Detalhes em [DECISIONS.md](DECISIONS.md#2-roadmap).
+Fases e detalhes em [DECISIONS.md](DECISIONS.md#2-roadmap).
 
 ## Desenvolvimento
 
@@ -107,8 +137,8 @@ mise exec -- pnpm test
 ```
 
 - O hook de pre-push roda `check` e `test`; o CI roda os mesmos e o `build` em cada PR.
-- Regras de código e arquitetura para agentes: [AGENTS.md](AGENTS.md).
+- Antes de abrir um PR, leia [CONTRIBUTING.md](CONTRIBUTING.md). Regras de código e arquitetura para agentes: [AGENTS.md](AGENTS.md).
 
-## Host nativo
+## Licença
 
-O host nativo em C++ (`native/`) captura a tela e o áudio do sistema e transmite para os espectadores no navegador. Build, opções e pré-requisitos: [native/README.md](native/README.md).
+[MIT](LICENSE). As dependências mantêm as próprias licenças.
